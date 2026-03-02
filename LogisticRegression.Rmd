@@ -1,0 +1,640 @@
+---
+title: "LogisticRegression"
+author: "Jonna Clancy"
+date: "2023-08-09"
+output: html_document
+---
+
+
+```{r setup, include=FALSE}
+
+library(tidyverse)
+library(data.table)
+#library(UpSetR)
+library(broom)
+library(car)
+library(forestplot)
+library(cowplot)
+library(gridExtra)
+
+#install.packages(c("/finngen/green/ROI_1.0-0.tar.gz", "/finngen/green/lpSolveAPI_5.5.2.0-17.7.tar.gz", "/finngen/green/registry_0.5-1.tar.gz",  #"/finngen/green/slam_0.1-50.tar.gz"), repos=NULL)
+
+#install.packages("/finngen/green/ROI.plugin.lpsolve_1.0-1.tar.gz", repos=NULL)
+
+#install.packages("/finngen/green/detectseparation_0.3.tar.gz", repos = NULL)
+
+
+library(detectseparation)
+
+
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# read in data and edit data
+```{r}
+
+## -----------------------------------------------
+## data read-in and processing
+## -----------------------------------------------
+
+# blood group imputation results
+#BG <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/all_bg_df_R12.tsv")
+BG <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/BG_table_modified_R12.tsv")
+
+# Erase blood groups not needed
+# bg P1 has only one value
+# A1 and A2 have incorrect frequencies
+# hrB and hrS are in high correlation with e and have no clinical significance
+# HPA1a, and 1b not needed
+
+# erase column P1 from covars file as well as A1, A2, HPA1b, hrB, hrS
+BG <- BG %>% select(-c(P1, A1, A2, HPA1a, HPA1b, hrB, hrS))
+#colnames(BG)[1] <- "IID"
+
+
+###################
+
+# covariate data frame needs to be done again, as in saved pheno_cov file the regions are in their own columns already
+
+# read in covariate data from FinnGen red library
+covars <- fread('/finngen/library-red/finngen_R12/analysis_covariates/R12_COV_PHENO_V2.FID.txt.gz', data.table=F)
+covars$regionofbirthname <- gsub('-| ', '', covars$regionofbirthname) %>% 
+  gsub('ä', 'a', .) %>% gsub('Å', 'A', .)
+# select only some of the covariates (from regenie_example_R12.json file, FID,IID,BMI,regionofbirthname,cohort added)
+covars <- dplyr::select(covars, c(FID,IID,BMI,regionofbirthname,cohort,SEX_IMPUTED,AGE_AT_DEATH_OR_END_OF_FOLLOWUP,PC1,PC2,PC3,PC4,PC5,PC6,PC7,PC8,PC9,PC10,IS_FINNGEN2_CHIP,BATCH_DS1_BOTNIA_Dgi_norm,BATCH_DS10_FINRISK_Palotie_norm,BATCH_DS11_FINRISK_PredictCVD_COROGENE_Tarto_norm,BATCH_DS12_FINRISK_Summit_norm,BATCH_DS13_FINRISK_Bf_norm,BATCH_DS14_GENERISK_norm,BATCH_DS15_H2000_Broad_norm,BATCH_DS16_H2000_Fimm_norm,BATCH_DS17_H2000_Genmets_norm_relift,BATCH_DS18_MIGRAINE_1_norm_relift,BATCH_DS19_MIGRAINE_2_norm,BATCH_DS2_BOTNIA_T2dgo_norm,BATCH_DS20_SUPER_1_norm_relift,BATCH_DS21_SUPER_2_norm_relift,BATCH_DS22_TWINS_1_norm,BATCH_DS23_TWINS_2_norm_nosymmetric,BATCH_DS24_SUPER_3_norm,BATCH_DS25_BOTNIA_Regeneron_norm,BATCH_DS26_DIREVA_norm,BATCH_DS27_NFBC66_norm,BATCH_DS28_NFBC86_norm,BATCH_DS3_COROGENE_Sanger_norm,BATCH_DS4_FINRISK_Corogene_norm,BATCH_DS5_FINRISK_Engage_norm,BATCH_DS6_FINRISK_FR02_Broad_norm_relift,BATCH_DS7_FINRISK_FR12_norm,BATCH_DS8_FINRISK_Finpcga_norm,BATCH_DS9_FINRISK_Mrpred_norm))
+
+# filter out those that are younger than 18 years as they can't be blood donors
+covars <- covars %>%
+  filter(AGE_AT_DEATH_OR_END_OF_FOLLOWUP >= 18.0)             
+min(covars$AGE_AT_DEATH_OR_END_OF_FOLLOWUP) # 18 # n=497293
+
+# erase those individuals with NA values
+covars <- covars %>% na.omit
+covars %>% dim() # n=359707
+# BB cohort
+cohorts <- covars[, c('IID', 'cohort')]
+cohorts %>% dim # n=359707
+cohorts$cohort %>% table # n=53688 BB
+# final PC quality filtered samples
+samples <- fread('/finngen/library-red/finngen_R12/pca_1.0/data/finngen_R12_final_samples.txt', data.table=F, header=F)
+samples %>% dim() # 500737
+
+# keep only QC samples in covars
+covars <- filter(covars, IID %in% samples$V1) %>% na.omit
+covars %>% dim # n=359707
+# edit phenotype file so as following. blood donor vs. others; 1 vs. 0
+pheno <- data.frame(covars[, 1:2], 
+                   BloodDonor=ifelse(covars$cohort == "BLOOD-SERVICE-BIOBANK", 1, 0))
+
+
+table(pheno$BloodDonor)
+# 53688 cases and 306019
+
+pheno_cov <- inner_join(covars, pheno, by = c("IID", "FID"))
+
+
+```
+
+# erase those individuals that are in BATCHes or have regionofbirthnamecedetoSoviet from the pheno_cov
+```{r}
+
+# erase individuals that belong to any BATCH
+pheno_cov <- filter(pheno_cov, BATCH_DS1_BOTNIA_Dgi_norm=="0" & BATCH_DS10_FINRISK_Palotie_norm=="0" &
+                              BATCH_DS11_FINRISK_PredictCVD_COROGENE_Tarto_norm=="0" &
+                              BATCH_DS12_FINRISK_Summit_norm=="0" &
+                              BATCH_DS13_FINRISK_Bf_norm=="0" &
+                              BATCH_DS14_GENERISK_norm=="0" &
+                              BATCH_DS15_H2000_Broad_norm=="0" &
+                              BATCH_DS16_H2000_Fimm_norm=="0" &
+                              BATCH_DS17_H2000_Genmets_norm_relift=="0" &
+                              BATCH_DS18_MIGRAINE_1_norm_relift=="0" &
+                              BATCH_DS19_MIGRAINE_2_norm=="0" &
+                              BATCH_DS2_BOTNIA_T2dgo_norm=="0" &
+                              BATCH_DS20_SUPER_1_norm_relift=="0" &
+                              BATCH_DS21_SUPER_2_norm_relift=="0" &
+                              BATCH_DS22_TWINS_1_norm=="0" &
+                              BATCH_DS23_TWINS_2_norm_nosymmetric=="0" &
+                              BATCH_DS24_SUPER_3_norm=="0" &
+                              BATCH_DS25_BOTNIA_Regeneron_norm=="0" &
+                              BATCH_DS26_DIREVA_norm=="0" &
+                              BATCH_DS27_NFBC66_norm=="0" &
+                              BATCH_DS28_NFBC86_norm=="0" &
+                              BATCH_DS3_COROGENE_Sanger_norm=="0" &
+                              BATCH_DS4_FINRISK_Corogene_norm=="0" &
+                              BATCH_DS5_FINRISK_Engage_norm=="0" &
+                              BATCH_DS6_FINRISK_FR02_Broad_norm_relift=="0" &
+                              BATCH_DS7_FINRISK_FR12_norm=="0" &
+                              BATCH_DS8_FINRISK_Finpcga_norm=="0" & BATCH_DS9_FINRISK_Mrpred_norm=="0")
+
+
+# erase individuals that have regionofbirthnamecededtoSoviet
+pheno_cov <- filter(pheno_cov, regionofbirthname!="Region_ceded_to_Soviet")
+
+
+# compare that we have the same individuals as in the pheno_cov file used in GWAS
+
+# covariates used in GWAS
+pheno_cov_GWAS <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_basic_noBATCH_R12.tsv.gz")
+
+all(pheno_cov_GWAS$IID==pheno_cov$IID) # TRUE
+
+# erase unnecessary columns
+# erase all BATCH columns and regionbirthnamecededtoSoviet column from phenofile
+pheno_cov <- pheno_cov %>%
+  select(-c(BATCH_DS1_BOTNIA_Dgi_norm,BATCH_DS10_FINRISK_Palotie_norm,BATCH_DS11_FINRISK_PredictCVD_COROGENE_Tarto_norm,BATCH_DS12_FINRISK_Summit_norm,BATCH_DS13_FINRISK_Bf_norm,BATCH_DS14_GENERISK_norm,BATCH_DS15_H2000_Broad_norm,BATCH_DS16_H2000_Fimm_norm,BATCH_DS17_H2000_Genmets_norm_relift,BATCH_DS18_MIGRAINE_1_norm_relift,BATCH_DS19_MIGRAINE_2_norm,BATCH_DS2_BOTNIA_T2dgo_norm,BATCH_DS20_SUPER_1_norm_relift,BATCH_DS21_SUPER_2_norm_relift,BATCH_DS22_TWINS_1_norm,BATCH_DS23_TWINS_2_norm_nosymmetric,BATCH_DS24_SUPER_3_norm,BATCH_DS25_BOTNIA_Regeneron_norm,BATCH_DS26_DIREVA_norm,BATCH_DS27_NFBC66_norm,BATCH_DS28_NFBC86_norm,BATCH_DS3_COROGENE_Sanger_norm,BATCH_DS4_FINRISK_Corogene_norm,BATCH_DS5_FINRISK_Engage_norm,BATCH_DS6_FINRISK_FR02_Broad_norm_relift,BATCH_DS7_FINRISK_FR12_norm,BATCH_DS8_FINRISK_Finpcga_norm,BATCH_DS9_FINRISK_Mrpred_norm))
+
+table(pheno_cov$BloodDonor)
+# 0      1 
+# 228060  53688
+
+```
+
+
+# combine with blood group data
+```{r}
+
+pheno_cov_BG <- merge(pheno_cov, BG, by="IID")
+
+```
+
+
+# distribution of the variables
+## correlation between the variables
+```{r}
+
+
+# edit covariate data so, that in each column is one variable with value 1 or 0. In other words, change categorical covars to numeric
+pheno_cov_numeric <- data.frame(pheno_cov_BG[, c(1:2)], model.matrix( ~ .+0, data=pheno_cov_BG %>% select(-c("FID", "IID", "cohort")))) # hajauttaa maakunnat ja veriryhmät omiksi sarakkeisiinsa (ei koske FID, IID, cohort sarakkeisiin)
+######################################
+
+# distribution of the variables
+
+#pheno_cov$SEX_IMPUTED <- as.factor(pheno_cov$SEX_IMPUTED)
+#pheno_cov[,c(6:13,24:55)] <- lapply(pheno_cov[,c(6:13,24:55)], as.factor)
+
+#binary_demographic <- pheno_cov %>% pivot_longer(cols=c(SEX_IMPUTED, regionofbirthname, IS_AFFY:IS_AFFY_V3)) %>% 
+#  ggplot(aes(value)) +
+#  geom_histogram(stat="count") +
+#  facet_wrap(~name, scales = "free") +
+#  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1))
+
+#binary_bg <- pheno_cov %>% pivot_longer(cols=c(ABO:hrB)) %>% 
+#  ggplot(aes(value)) +
+#  geom_histogram(stat="count") +
+#  facet_wrap(~name, scales = "free") +
+#  theme(axis.text.x = element_text(vjust = 0.5, hjust = 1))
+
+#continuos <- pheno_cov %>% pivot_longer(cols=c(AGE_AT_DEATH_OR_END_OF_FOLLOWUP, BMI, PC1:PC10)) %>% 
+#  ggplot(aes(value)) +
+#  geom_histogram(stat="bin") +
+#  facet_wrap(~name, scales = "free") +
+#  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1))
+
+
+# correlation of the variables
+
+
+# erase FID and IID columns
+pheno_cov_cor <- pheno_cov_numeric[, -c(1:2)]
+
+# edit column names as they are too long for corplot
+#colnames(pheno_cov_BG_numeric)[23] <- "Age"
+# edit regionofbirthname columns
+#colnames(pheno_cov_BG_numeric)[2:21] <- gsub(pattern = "*regionofbirthname", replacement = "", names(pheno_cov_BG_numeric)[2:21])
+c <- cor(pheno_cov_cor) # no warnings
+
+head(c)
+
+correlationdf <- c %>% as_tibble(rownames="name2") %>% pivot_longer(cols=(-c("name2"))) %>% filter(name2 != name) %>% arrange(value)
+
+# the highest positive correlation is	between DD_plus and CC_plus 0.52194781
+
+# the lowest negative correlation is -0.7569162 between LeaLea_plus and LebLeb_plus
+
+head(correlationdf)
+tail(correlationdf)
+
+# corrplot::corrplot(c, method = "number")
+corrplot::corrplot(c, method = "square", order = "FPC", type = "lower", diag = FALSE)
+
+cor_bd <- filter(correlationdf, name=="BloodDonor") 	# Age-BloodDonor -3.792980e-01, PaijatHame-BloodDonor 6.430352e-02
+cor_nobd <- filter(correlationdf, name!="BloodDonor") # LeaLea_plus LebLeb_plus -0.7569162, DD_plus CC_plus 0.52194781
+
+##################################
+# should the blood groups be re-edited again?
+# should blood group antigens be within blood group system?
+##################################
+
+```
+
+# Upset plot
+```{r}
+
+# make an upset plot
+UpSetR::upset(pheno_cov_numeric) # some blood groups seem to be still correlated????
+
+```
+
+# alias    
+```{r}
+
+covariates <- setdiff(colnames(pheno_cov_numeric), c("FID", "IID", "BloodDonor"))
+paste(covariates, collapse = ",")
+
+#"BMI,regionofbirthnameAbroad,regionofbirthnameAland,regionofbirthnameCentralFinland,regionofbirthnameCentralOstrobothnia,regionofbirthnameEtelaSavo,regionofbirthnameKainuu,regionofbirthnameKantaHame,regionofbirthnameKymenlaakso,regionofbirthnameLapland,regionofbirthnameNorthKarelia,regionofbirthnameNorthOstrobothnia,regionofbirthnameOstrobothnia,regionofbirthnamePaijatHame,regionofbirthnamePirkanmaa,regionofbirthnamePohjoisSavo,regionofbirthnameSatakunta,regionofbirthnameSouthKarelia,regionofbirthnameSouthOstrobothnia,regionofbirthnameUusimaa,regionofbirthnameVarsinaisSuomi,SEX_IMPUTED,AGE_AT_DEATH_OR_END_OF_FOLLOWUP,PC1,PC2,PC3,PC4,PC5,PC6,PC7,PC8,PC9,PC10,IS_FINNGEN2_CHIP,ABOAB,ABOB,ABOO,Ytb,Coa,Cob,Doa,Dob,Fya,Fyb,Lsa,K,Kpa,Ula,Jka,Jkb,LWb,Lea,Leb,Lua,M,N,S,s,C,c,D,E,e,Cw,Cx"
+
+dependencies <- alias(BloodDonor ~ BMI + regionofbirthnameAbroad + regionofbirthnameAland + regionofbirthnameCentralFinland + regionofbirthnameCentralOstrobothnia + regionofbirthnameEtelaSavo + regionofbirthnameKainuu + regionofbirthnameKantaHame + regionofbirthnameKymenlaakso + regionofbirthnameLapland + regionofbirthnameNorthKarelia + regionofbirthnameNorthOstrobothnia + regionofbirthnameOstrobothnia + regionofbirthnamePaijatHame + regionofbirthnamePirkanmaa + regionofbirthnamePohjoisSavo + regionofbirthnameSatakunta + regionofbirthnameSouthKarelia + regionofbirthnameSouthOstrobothnia + regionofbirthnameUusimaa + regionofbirthnameVarsinaisSuomi + SEX_IMPUTED + AGE_AT_DEATH_OR_END_OF_FOLLOWUP + PC1 + PC2 + PC3 + PC4 + PC5 + PC6 + PC7 + PC8 + PC9 + PC10 + IS_FINNGEN2_CHIP + ABOAB + ABOB + ABOO + Ytb + Coa + Cob + Doa + Dob + Fya + Fyb + Lsa + K + Kpa + Ula + Jka + Jkb + LWb + Lea + Leb + Lua + M + N + S + s + C + c + D + E + e + Cw + Cx, data = pheno_cov_numeric)
+
+summary(dependencies)
+# Length Class     Mode   
+# Model     3     -none-    call   
+# Complete 65     fractions numeric
+dependencies$Complete
+# no Inf values
+
+```
+
+
+# detect separation
+```{r}
+
+####################################################################################################################
+#       laita tämä yöksi päälle
+######################################################################################################################
+
+
+#covariates <- setdiff(colnames(covars), c("FID", "IID", "BloodDonor"))
+#paste(covariates, collapse = ",")
+
+
+# exclude the following covariates from detect_separation:
+# cohort
+# BATCH_DS18_MIGRAINE_1_norm_relift), BATCH_DS19_MIGRAINE_2_norm -> only one value
+
+       
+model_log_sep <- glm(BloodDonor ~ BMI + regionofbirthname + SEX_IMPUTED + AGE_AT_DEATH_OR_END_OF_FOLLOWUP + PC1 + PC2 + PC3 + PC4 + PC5 + PC6 + PC7 + PC8 + PC9 + PC10 + IS_FINNGEN2_CHIP + BATCH_DS1_BOTNIA_Dgi_norm + BATCH_DS10_FINRISK_Palotie_norm + BATCH_DS11_FINRISK_PredictCVD_COROGENE_Tarto_norm + BATCH_DS12_FINRISK_Summit_norm + BATCH_DS13_FINRISK_Bf_norm + BATCH_DS14_GENERISK_norm + BATCH_DS15_H2000_Broad_norm + BATCH_DS16_H2000_Fimm_norm + BATCH_DS17_H2000_Genmets_norm_relift + BATCH_DS2_BOTNIA_T2dgo_norm + BATCH_DS20_SUPER_1_norm_relift + BATCH_DS21_SUPER_2_norm_relift + BATCH_DS22_TWINS_1_norm + BATCH_DS23_TWINS_2_norm_nosymmetric + BATCH_DS24_SUPER_3_norm + BATCH_DS25_BOTNIA_Regeneron_norm + BATCH_DS26_DIREVA_norm + BATCH_DS27_NFBC66_norm + BATCH_DS28_NFBC86_norm + BATCH_DS3_COROGENE_Sanger_norm + BATCH_DS4_FINRISK_Corogene_norm + BATCH_DS5_FINRISK_Engage_norm + BATCH_DS6_FINRISK_FR02_Broad_norm_relift + BATCH_DS7_FINRISK_FR12_norm + BATCH_DS8_FINRISK_Finpcga_norm + BATCH_DS9_FINRISK_Mrpred_norm + ABO + Ytb + Coa + Cob + Doa + Dob + Fya + Fyb + Lsa + K + Kpa + Ula + Jka + Jkb + Lwb + Lea + Leb + Lua + M + N + S + s + C + c + D + E + e + Cw + Cx, family=binomial(link = logit), data = pheno_cov, method = "detect_separation")
+
+
+model_log_sep
+
+# save the results
+saveRDS(model_log_sep,"~/proj/GWAS_blooddonor_vs_FinnGen/results/model_log_detectSep_allvariables.rds")
+
+```
+
+
+# logistic regression for GWAS covariates
+## visualization of the blood group association to BloodDonor
+```{r}
+
+covariates <- setdiff(colnames(pheno_cov_BG), c("FID", "IID", "BloodDonor"))
+paste(covariates, collapse = ",")
+
+#"BMI,regionofbirthname,cohort,SEX_IMPUTED,AGE_AT_DEATH_OR_END_OF_FOLLOWUP,PC1,PC2,PC3,PC4,PC5,PC6,PC7,PC8,PC9,PC10,IS_FINNGEN2_CHIP,ABO,Ytb,Coa,Cob,Doa,Dob,Fya,Fyb,Lsa,K,Kpa,Ula,Jka,Jkb,LWb,Lea,Leb,Lua,M,N,S,s,C,c,D,E,e,Cw,Cx"
+
+model_log <- glm(BloodDonor ~ BMI + regionofbirthname + SEX_IMPUTED + AGE_AT_DEATH_OR_END_OF_FOLLOWUP + PC1 + PC2 + PC3 + PC4 + PC5 + PC6 + PC7 + PC8 + PC9 + PC10 + IS_FINNGEN2_CHIP + ABO + Ytb + Coa + Cob + Doa + Dob + Fya + Fyb + Lsa + K + Kpa + Ula + Jka + Jkb + LWb + Lea + Leb + Lua + M + N + S + s + C + c + D + E + e + Cw + Cx, family=binomial(link = logit), data = pheno_cov_BG)
+# no warnings
+
+summary(model_log)
+
+model_log_tidy <- broom::tidy(model_log)
+model_log_tidy <- model_log_tidy[-1,]
+### adjust p-values
+#model_log_tidy <- model_log_tidy %>%
+#  mutate(corrected_p = p.adjust(model_log_tidy$p.value, method="BY")) # significant bg antigens after p.value adjusting: ABO, D, K, Dob, Cx
+
+model_log_conf <- as.data.frame(confint.default(model_log)) # confident intervals
+model_log_conf <- model_log_conf[-1,]                       # erase intercept
+colnames(model_log_conf)[1] <- "conf.low"
+colnames(model_log_conf)[2] <- "conf.high"
+model_log_conf$term <- row.names(model_log_conf)
+model_log_tidy <- inner_join(model_log_tidy, model_log_conf, by="term") # combine with model_log tidy, so that dataframe has the same columns as later chr1,7 and 9 models
+
+#a_1$names <- rownames(a_1) # names of the covariates
+#a_1$estimate <- model_lm_chr1$coefficients # estimate of the covariates
+#colnames(a_1)[1] <- "low"
+#colnames(a_1)[2] <- "high"
+#a_1 <- a_1[-1,] #remove the intercept
+
+```
+
+# vif
+```{r}
+
+vif_model_log <- as.data.frame(vif(model_log))
+# all the vif values are below 1.6
+
+```
+
+# forest plot of blood group association
+```{r}
+
+# select only blood groups for baseline forest plot
+#bg <- model_log_tidy
+
+# take only blood groups
+#bg <- bg[34:64,]
+
+# forest plot of only blood groups
+#bg_plot <- bg %>%
+#  ggplot(aes(x=estimate, y=term)) +
+#  geom_point(aes(x=estimate), shape=15, size=0.5) +
+#  geom_linerange(aes(xmin=conf.low, xmax=conf.high))
+#bg_plot
+
+
+# forest plot of all the variables
+#p <- a %>%
+#  ggplot(aes(x=estimate, y=names)) +
+#  geom_point(aes(x=estimate), shape=15, size=0.5) +
+#  geom_linerange(aes(xmin=low, xmax=high))
+#p
+
+```
+# GWAS lead snps are in ~/proj/GWAS_blooddonor_vs_FinnGen/data/SNPs/SNPs.gz
+## take chr1, chr7 ja chr9 lead snps and merge them into pheno_cov_BG data frame
+```{r}
+
+snps <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/data/SNPs/SNPs.gz")
+snps <- merge(pheno_cov_BG,snps, by="IID")
+
+
+#snps <- snps %>%
+#  select("IID", "chr1_25235176_DS", "chr7_142957921_DS", "chr9_133261662_DS")
+
+#########
+
+#chr12_38272211_A_T
+#chr12_57289173_C_T
+
+#chr19_50419293_G_A
+#chr19_18707615_A_AT
+#chr19_5149612_G_A
+#chr19_50410043_T_C
+################
+
+```
+
+
+# linear regression with chr1_25235176_DS lead snp as a variable
+```{r}
+
+# linear regression as the endpoint is not binary
+
+model_lm_chr1 <- lm(chr1_25235176_G_A ~ BMI + regionofbirthname + SEX_IMPUTED + AGE_AT_DEATH_OR_END_OF_FOLLOWUP + PC1 + PC2 + PC3 + PC4 + PC5 + PC6 + PC7 + PC8 + PC9 + PC10 + IS_FINNGEN2_CHIP + ABO + Ytb + Coa + Cob + Doa + Dob + Fya + Fyb + Lsa + K + Kpa + Ula + Jka + Jkb + LWb + Lea + Leb + Lua + M + N + S + s + C + c + D + E + e + Cw + Cx, data = snps)
+# no warnings
+
+#summary(model_lm_chr1)
+
+###################
+
+#a_1 <- as.data.frame(confint.default(model_lm_chr1)) # confident intervals
+#a_1$names <- rownames(a_1) # names of the covariates
+#a_1$estimate <- model_lm_chr1$coefficients # estimate of the covariates
+#colnames(a_1)[1] <- "low"
+#colnames(a_1)[2] <- "high"
+#a_1 <- a_1[-1,] #remove the intercept
+
+model_lm_chr1_tidy <- broom::tidy(model_lm_chr1, conf.int = TRUE, conf.level = 0.95)
+model_lm_chr1_tidy <- model_lm_chr1_tidy[-1,]
+
+```
+
+# linear regression wth chr7_142957921_DS lead snp as a variable
+```{r}
+# linear regression as the endpoint is not binary
+
+model_lm_chr7 <- lm(chr7_142957921_G_A ~ BMI + regionofbirthname + SEX_IMPUTED + AGE_AT_DEATH_OR_END_OF_FOLLOWUP + PC1 + PC2 + PC3 + PC4 + PC5 + PC6 + PC7 + PC8 + PC9 + PC10 + IS_FINNGEN2_CHIP + ABO + Ytb + Coa + Cob + Doa + Dob + Fya + Fyb + Lsa + K + Kpa + Ula + Jka + Jkb + LWb + Lea + Leb + Lua + M + N + S + s + C + c + D + E + e + Cw + Cx, data = snps)
+
+summary(model_lm_chr7)
+
+#model_lm_chr7_2 <- lm(chr7_97662657_C_T ~ BMI + regionofbirthname + SEX_IMPUTED + #AGE_AT_DEATH_OR_END_OF_FOLLOWUP + PC1 + PC2 + PC3 + PC4 + PC5 + PC6 + PC7 + PC8 + PC9 + PC10 + #IS_FINNGEN2_CHIP + ABO + Ytb + Coa + Cob + Doa + Dob + Fya + Fyb + Lsa + K + Kpa + Ula + Jka + #Jkb + LWb + Lea + Leb + Lua + M + N + S + s + C + c + D + E + e + Cw + Cx, data = snps)
+#summary(model_lm_chr7_2) # Ytb,K,N,B
+
+#model_lm_chr7_3 <- lm(chr7_82855734_G_A~ BMI + regionofbirthname + SEX_IMPUTED + #AGE_AT_DEATH_OR_END_OF_FOLLOWUP + PC1 + PC2 + PC3 + PC4 + PC5 + PC6 + PC7 + PC8 + PC9 + PC10 + #IS_FINNGEN2_CHIP + ABO + Ytb + Coa + Cob + Doa + Dob + Fya + Fyb + Lsa + K + Kpa + Ula + Jka + #Jkb + LWb + Lea + Leb + Lua + M + N + S + s + C + c + D + E + e + Cw + Cx, data = snps)
+#summary(model_lm_chr7_3) # Doa
+
+#model_lm_chr7_4 <- lm(chr7_101559560_G_A~ BMI + regionofbirthname + SEX_IMPUTED + #AGE_AT_DEATH_OR_END_OF_FOLLOWUP + PC1 + PC2 + PC3 + PC4 + PC5 + PC6 + PC7 + PC8 + PC9 + PC10 + #IS_FINNGEN2_CHIP + ABO + Ytb + Coa + Cob + Doa + Dob + Fya + Fyb + Lsa + K + Kpa + Ula + Jka + #Jkb + LWb + Lea + Leb + Lua + M + N + S + s + C + c + D + E + e + Cw + Cx, data = snps)
+#summary(model_lm_chr7_4) # Ytb, Cw
+################
+#a_7 <- as.data.frame(confint.default(model_lm_chr7)) # confident intervals
+#a_7$names <- rownames(a_7) # names of the covariates
+#a_7$estimate <- model_lm_chr7$coefficients # estimate of the covariates
+#colnames(a_7)[1] <- "low"
+#colnames(a_7)[2] <- "high"
+#a_7 <- a_7[-1,] #remove the intercept
+
+model_lm_chr7_tidy <- broom::tidy(model_lm_chr7, conf.int = TRUE, conf.level = 0.95)
+model_lm_chr7_tidy <- model_lm_chr7_tidy[-1,]
+
+```
+
+# linear regression as chr9_133261662_G_A lead snp as a variable
+```{r}
+
+# linear regression
+model_lm_chr9 <- lm(chr9_133261662_G_A ~ BMI + regionofbirthname + SEX_IMPUTED + AGE_AT_DEATH_OR_END_OF_FOLLOWUP + PC1 + PC2 + PC3 + PC4 + PC5 + PC6 + PC7 + PC8 + PC9 + PC10 + IS_FINNGEN2_CHIP + ABO + Ytb + Coa + Cob + Doa + Dob + Fya + Fyb + Lsa + K + Kpa + Ula + Jka + Jkb + LWb + Lea + Leb + Lua + M + N + S + s + C + c + D + E + e + Cw + Cx, data = snps)
+# no warnings
+summary(model_lm_chr9)
+
+#a_9 <- as.data.frame(confint.default(model_lm_chr9)) # confident intervals
+#a_9$names <- rownames(a_9) # names of the covariates
+#a_9$estimate <- model_lm_chr9$coefficients # estimate of the covariates
+#colnames(a_9)[1] <- "low"
+#colnames(a_9)[2] <- "high"
+#a_9 <- a_9[-1,] #remove the intercept
+
+model_lm_chr9_tidy <- broom::tidy(model_lm_chr9, conf.int = TRUE, conf.level = 0.95)
+model_lm_chr9_tidy <- model_lm_chr9_tidy[-1,]
+### adjust p-values
+#model_lm_chr9_tidy <- model_lm_chr9_tidy %>%
+#  mutate(corrected_p = p.adjust(model_lm_chr9_tidy$p.value, method="BY"))
+
+```
+
+# combine baseline, chr1, chr7 and chr9 data frames and adjust p-values
+```{r}
+#Figure2 <- grid.arrange(bg_plot, bg_plot1, bg_plot7, bg_plot9, ncol=4)
+
+Figure2 <- bind_rows(BloodDonor=model_log_tidy, rs55794721=model_lm_chr1_tidy, rs8176058=model_lm_chr7_tidy, rs687621=model_lm_chr9_tidy, .id="response")
+
+# as there has been multiple tests, correct the p-values
+Figure2 <- Figure2 %>%
+  mutate(adjusted_p = p.adjust(Figure2$p.value, method="BY"))
+```
+
+# select only blood groups for plotting
+```{r}
+
+Figure2 <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/results/plots/Figure2.tsv")
+
+# select only blood groups for visualization
+Figure2_bg <- Figure2 %>%
+  filter(term=="ABOO" | term=="ABOB" |term=="ABOAB" |
+           term=="Ytb" | term=="Coa" | term=="Cob" | term=="Doa" | term=="Dob" | term=="Fya" |
+           term=="Fyb" | term=="Lsa" | term=="K" | term=="Kpa" | term=="Ula" | term=="Jka" |
+           term=="Jkb" | term=="LWb" | term=="Lea" | term=="Leb" | term=="Lua" | term=="M" | term=="N" | term=="S" | term=="s" | term=="C" | term=="c" | term=="D" | term=="E" | term=="e" | term=="Cw" | term=="Cx")
+  
+```
+
+# plot
+```{r}
+
+
+p <- Figure2_bg %>%
+  mutate(color=factor(if_else(adjusted_p < 0.05, "red", "black"))) %>%
+  ggplot(aes(x=estimate, y=term, color=color)) +
+  geom_point(aes(x=estimate), shape=10, size=1) +
+  geom_linerange(aes(xmin=conf.low, xmax=conf.high)) +
+  geom_vline(xintercept = 0, linetype = 3, linewidth=0.2) +
+  theme_light() +
+  #theme_minimal() +
+  labs(x="beta",y="Blood group antigen", color=NULL) +
+  scale_colour_identity(guide = "legend", breaks=c("red", "black"), labels=c("FDR < 0.05", "Insignificant")) + # breaks and labels in correct order!
+  facet_grid(~factor(response, levels=c("BloodDonor", "rs55794721", "rs8176058", "rs687621"))) +
+  theme(
+      strip.text.x = element_text(size = 10),
+      strip.text.y = element_text(size = 10),
+      strip.background=element_rect(fill='grey90'),
+      strip.text=element_text(color='black', size=8),
+      axis.line.y=element_line(linewidth=0.05, color='grey80'),
+      axis.line.x=element_line(linewidth=0.05, color='grey80'),
+      panel.grid = element_blank()
+  )
+p
+
+```
+
+# save plot and copy to red
+```{r}
+ggsave(p, filename = "~/proj/GWAS_blooddonor_vs_FinnGen/results/plots/LogReg_bg.pdf",
+       width = 179, height = 180, dpi = 300, units = "mm")
+
+# copy figure to red
+#cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/results/plots/LogReg_bg.png #gs://fg-production-sandbox-5-red/clancjo/"
+#system(cmd)
+
+
+cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/results/plots/LogReg_bg.pdf gs://fg-production-sandbox-5-red/clancjo/"
+system(cmd)
+
+# save and move manually Figure2 file to download-2024-16-03 file:
+#write_tsv(Figure2,"~/proj/GWAS_blooddonor_vs_FinnGen/results/plots/Figure2.tsv")
+
+```
+
+
+##############################################################
+
+# sekalaisia tästä alkaen
+```{r}
+######################
+# plot only BATCH covariates
+
+b <- a %>%
+  filter(str_detect(names, "BATCH"))
+
+b <- b %>%
+  ggplot(aes(x=estimate, y=names)) +
+  geom_point(aes(x=estimate), shape=15, size=0.5) +
+  geom_linerange(aes(xmin=low, xmax=high))
+b
+#########################
+# plot rest of the covariates
+# with out BATCH
+c <- a %>%
+  filter(str_detect(names, "BATCH", negate=T))
+
+c <- c %>%
+  ggplot(aes(x=estimate, y=names)) +
+  geom_point(aes(x=estimate), shape=15, size=0.5) +
+  geom_linerange(aes(xmin=low, xmax=high))
+c
+
+# without BATCH and region ceded to Soviet
+d <- a %>%
+  filter(names !="regionofbirthnameRegion_ceded_to_Soviet") %>%
+  filter(str_detect(names, "BATCH", negate=T))
+
+d <- d %>%
+  ggplot(aes(x=estimate, y=names)) +
+  geom_point(aes(x=estimate), shape=15, size=0.5) +
+  geom_linerange(aes(xmin=low, xmax=high))
+d
+
+```
+
+
+# compare age in different regions
+```{r}
+p1 <- ggplot(pheno_cov, aes(x=AGE_AT_DEATH_OR_END_OF_FOLLOWUP)) +
+  geom_histogram() +
+  facet_grid(~ regionofbirthname,
+             scales = "free")
+p1
+
+# donors in region Ceded_to_Soviet seem to be older than donors in other regions 
+```
+
+
+
+# 
+```{r}
+
+pred <- as.data.frame(predict(model_log, type = "response")) # estimoidaan mallin laskevat päätemuuttujan log(odds) arvot
+colnames(pred)[1] <- "value"
+v <- filter(pred, near(value, 0) | near(value,1)) # about 10% 
+summary(v)
+
+# katso tästä .fitted sarakkeesta päätemuuttujan todennäköisyys
+b <- broom::augment(model_log, type.predict="response")
+
+aa <- filter(b, .fitted=="1" | .fitted=="0") # no covariates
+##########################################
+
+# arvioidaan mallin selitysaste (pseudoR2)
+
+model_null <- glm(BloodDonor~Cx,family = "binomial", data = pheno_cov)
+
+1-logLik(model_log)/logLik(model_null)
+# 'log Lik.' 0.2711679 (df=92)
+
+
+```
+
+
+
+
+```{r}
+
+### testing, testing......
+
+pheno_cov_filtered %>% pivot_longer(cols=c(BMI, AGE_AT_DEATH_OR_END_OF_FOLLOWUP, PC1:PC10)) %>% ggplot(aes(value)) + geom_histogram() + facet_wrap(~name, scales = "free")
+
+binary <- pheno_cov_filtered %>% ggplot(aes(value)) + geom_histogram() + facet_wrap(~name, scales = "free")
+
+binary <- pheno_cov_filtered %>%
+  pivot_longer(cols = c(regionofbirthname:IS_AFFY_V3))
+  ggplot(pheno_cov_filtered, aes(value)) +
+  geom_histogram() +
+  facet_wrap(~name, scales = "free")
+
+# histogrammi kaikista muuttujista yhdessä kuvassa
+# forest plotit molemmista glm modeleista (faktoreina ja ilman)
+# jatkuvien muuttujien normalisointi (muuttujat faktoreina)??? laske ka muuttujalle, vähennä ka muuttujan arvosta ja jaa muuttujan keskihajonnalla. pitäisi olla ka 0 ja # #keskihajonta 1
+# tee detect_separation molemmille (faktori ja hajotetulle)
+
+# binääriselle muuttujalle:
+# pheno_cov %>% pivot_longer(cols=c(BMI, AGE_AT_DEATH_OR_END_OF_FOLLOWUP, PC1)) %>% ggplot(aes(value)) + geom_histogram() + facet_wrap(~name, scales # = "free")
+
+# jatkuvalle muuttujalle:
+# pheno_cov %>% pivot_longer(cols=c(BMI, AGE_AT_DEATH_OR_END_OF_FOLLOWUP, PC1:PC10)) %>% ggplot(aes(value)) + geom_histogram() + facet_wrap(~name, 
+# scales = "free")
+
+# confint(model_log)
+  
+
+
+
+
+

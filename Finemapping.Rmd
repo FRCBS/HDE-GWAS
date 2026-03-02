@@ -1,0 +1,88 @@
+---
+title: "Finemapping"
+author: "Jonna Clancy"
+date: "2023-08-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+
+library(tidyverse)
+
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# read in data
+```{r}
+
+# Finemapping needs to be done with all the snps. Hence, take the original regenie.gz file from the pipeline.
+# pheweb file from the pipeline
+sumstatsAll <- read_delim("/finngen/pipeline/cromwell/workflows/regenie/c4a646e1-5a22-4e2a-b1a0-2287298428e7/call-sub_step2/shard-0/sub.regenie_step2/2c840a30-e49a-4d15-b4e0-b3334d549030/call-gather/shard-0/glob-e2728cc029fdda0921b6b9bd5c4e1772/BloodDonor.gz", col_names = T)
+
+View(head(sumstatsAll))
+
+```
+
+# add rsids column
+```{r}
+# check that the column names of sumstats file are the same as in finemap.json file
+# make sure the sumstats file has {PHENO} at the start (same as is in the phenolist)
+
+# there is no rsid column in sumstatsAll file, hence make one out of chrom, pos, ref, alt columns
+sumstatsAll$rsids <- paste(sumstatsAll$`#chrom`, sumstatsAll$pos, sumstatsAll$ref, sumstatsAll$alt, sep="_")
+View(head(sumstatsAll))
+
+# save as .gz file
+write_tsv(sumstatsAll, "/tmp/BloodDonor.gz")
+# write_tsv uses TAB separated files, hence the file is in right format for finemapping pipeline
+
+```
+
+
+# copy necessary files to Sandbox red clancjo Finemapping folder
+```{r}
+
+# summary stats
+cmd <- "gsutil cp /tmp/BloodDonor.gz gs://fg-production-sandbox-5-red/clancjo/Finemapping/"
+system(cmd)
+
+# phenolist is already in Finemapping folder from the previous Finemapping run
+# phenolist file
+# cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/phenolist.tsv gs://fg-production-sandbox-5-red/clancjo/Finemapping/"
+# system(cmd)
+
+
+# pheno_cov file
+cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_basic_noBATCH_R12.tsv.gz gs://fg-production-sandbox-5-red/clancjo/Finemapping/"
+system(cmd)
+
+```
+
+# run finemapping pipeline 
+```{r}
+
+cmd <- "finngen-cli request-workflow --wdl /finngen/library-green/scripts/finemap/finemap.wdl --input ~/proj/GWAS_blooddonor_vs_FinnGen/data/Finemapping/finemap_bd_vs_FG_basic_additive_noBATCH_DF12_.json --dependencies /finngen/library-green/scripts/finemap/finemap_sub.wdl.zip"
+system(cmd)
+
+# workflow ID finemap_bd_vs_FG_basic_additive_noBATCH_DF12_.json	0e0538fc-4429-4728-98e6-98a02256964b	
+# sub workflow ID 
+
+
+```
+
+
+# checking the results
+```{r}
+
+Susie_FM_summary <- read_tsv("/finngen/pipeline/cromwell/workflows/finemap/0e0538fc-4429-4728-98e6-98a02256964b/call-ldstore_finemap/shard-0/sub.ldstore_finemap/c1c7d773-a68d-4060-bf12-5cdf9bd1d585/call-filter_and_summarize/BloodDonor.SUSIE.cred.summary.tsv")
+
+Susie_FM_summary99 <- read_tsv("/finngen/pipeline/cromwell/workflows/finemap/0e0538fc-4429-4728-98e6-98a02256964b/call-ldstore_finemap/shard-0/sub.ldstore_finemap/c1c7d773-a68d-4060-bf12-5cdf9bd1d585/call-filter_and_summarize/BloodDonor.SUSIE_99.cred.summary.tsv")
+
+write_tsv(Susie_FM_summary99, "~/proj/GWAS_blooddonor_vs_FinnGen/results/Finemapping/Susie_FM_summary99.tsv")
+
+# copy Susie_FM_summary99 results to red
+cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/results/Finemapping/Susie_FM_summary99.tsv gs://fg-production-sandbox-5-red/"
+system(cmd)
+
+```
+

@@ -1,0 +1,1265 @@
+---
+title: "BG_imputation_R11"
+author: "Jonna Clancy/Kati Hyvarinen"
+date: "2023-06-19"
+output: html_document
+---
+
+
+```{r}
+###############################################################################
+### Applying blood group imputation models
+###############################################################################
+
+library(tidyverse)
+library(caret)
+library(ranger)
+library(e1071)
+library(data.table)
+library(stringr)
+
+```
+
+```{r}
+###############################################################################
+### Prerequisites
+# 1. PLINK 1.90 https://www.cog-genomics.org/plink/
+# 2. bcftools https://samtools.github.io/bcftools/bcftools.html 
+# 3. Folders data and results (and src)
+# 4. R11_models/Applying_Finnish_bloog_group_prediction_models/data/Blood_group_prediction_R11_models_genes.rds
+# 5. Chromosomal genotype vcfs (gzipped) in folder data/Genotype_input
+#    example: data/Genotype_input/your_data_chr1.vcf.gz <- EDIT!
+# 6. Folder R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/
+
+###############################################################################
+
+
+### Import R11 models and blood group information
+
+#models_info <- readRDS("R11_models/Applying_Finnish_bloog_group_prediction_models/data/Blood_group_prediction_R11_models_genes.rds")
+models_info <- readRDS("/finngen/green/Blood_group_prediction_R11_models_genes.rds")
+
+###############################################################################
+
+### Extract blood group genes (+-2K) from chromosomal vcf files
+
+# Prerequisite: Chromosomal genotype vcfs in folder data/Genotype_input
+# Output folder data/BG_genes
+
+# map(1:nrow(models_info[["BG_gene_rf"]]), function(i) {
+#   CHR <- models_info[["BG_gene_rf"]][i, "chromosome_name"]
+#   BEG <- models_info[["BG_gene_rf"]][i, "rf_start_position"]
+#   END <- models_info[["BG_gene_rf"]][i, "rf_end_position"]
+#   BG <- models_info[["BG_gene_rf"]][i, "BG_system"]
+#   GENE <- models_info[["BG_gene_rf"]][i, "hgnc_symbol"]
+#   system(command = 
+#            paste0("bcftools view -r ", "chr", CHR, ":", BEG, "-", END,
+#                   " data/Genotype_input/your_data", CHR, 
+#                   "_.vcf.gz -Ov -o data/BG_genes/", 
+#                   BG, "_", GENE, "_2K.vcf"))
+# }) %>% invisible
+
+map(1:nrow(models_info[["BG_gene_rf"]]), function(i) {
+  CHR <- models_info[["BG_gene_rf"]][i, "chromosome_name"]
+  BEG <- models_info[["BG_gene_rf"]][i, "rf_start_position"]
+  END <- models_info[["BG_gene_rf"]][i, "rf_end_position"]
+  BG <- models_info[["BG_gene_rf"]][i, "BG_system"]
+  GENE <- models_info[["BG_gene_rf"]][i, "hgnc_symbol"]
+  system(command = 
+           paste0("bcftools view -r ", "chr", CHR, ":", BEG, "-", END,
+                  " /finngen/library-red/finngen_R12/genotype_2.0/data/finngen_R12_chr", CHR, 
+                  ".vcf.gz -Ov -o ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/", 
+                  BG, "_", GENE, "_2K.vcf"))
+}) %>% invisible
+
+# [W::hts_idx_load3] The index file is older than the data file: /finngen/library-red/finngen_R12/genotype_2.0/data/finngen_R12_chr1.vcf.gz.tbi
+
+# johtuuko siitä, että genotyyppifileet R12 päivitettiin FG toimesta?
+
+```
+### Format genotype data
+```{r}
+### Blood group gene vfc to PLINK files
+
+# List vcf files
+vcf_files <- list.files(path = "~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/", pattern = "*.vcf$", full.names = TRUE)
+
+# Convert vcf to plink binary data set
+for (file in vcf_files) {
+  system(command = paste0("plink --vcf ", file, " --double-id --make-bed --out ", file))
+}
+
+
+```
+### Merged binary files for multi-gene phenotypes
+```{r}
+
+# Merge MNS binary files
+#system(command = paste0("plink --bfile R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/MNS_GYPA_2K.vcf #--bmerge R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/MNS_GYPB_2K.vcf --make-bed --out #R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/MNS_GYPA_GYPB_2K.vcf"))
+#system(command = paste0("plink --bfile R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/MNS_GYPA_GYPB_2K.vcf #--bmerge R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/MNS_GYPE_2K.vcf --make-bed --out #R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/MNS_GYPA_GYPB_GYPE_2K.vcf"))
+
+# Merge Rh binary files
+#system(command = paste0("plink --bfile R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/Rh_RHCE_2K.vcf #--bmerge R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/Rh_RHD_2K.vcf --make-bed --out #R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/Rh_RHCE_RHD_2K.vcf"))
+
+# Merge Lewis binary files
+#system(command = paste0("plink --bfile R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/Lewis_FUT2_2K.vcf #--bmerge R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/Lewis_FUT3_2K.vcf --make-bed --out #R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/Lewis_FUT2_FUT3_2K.vcf"))
+
+# Merge P1PK binary files
+#system(command = paste0("plink --bfile R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/P1PK_A4GALT_2K.vcf #--bmerge R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/P1PK_B3GALNT1_2K.vcf --make-bed --out #R11_models/Applying_Finnish_bloog_group_prediction_models/data/BG_genes/P1PK_A4GALT_B3GALNT1_2K.vcf"))
+
+# Merge MNS binary files
+system(command = paste0("plink --bfile ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/MNS_GYPA_2K.vcf --bmerge ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/MNS_GYPB_2K.vcf --make-bed --out ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/MNS_GYPA_GYPB_2K.vcf"))
+
+system(command = paste0("plink --bfile ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/MNS_GYPA_GYPB_2K.vcf --bmerge ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/MNS_GYPE_2K.vcf --make-bed --out ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/MNS_GYPA_GYPB_GYPE_2K.vcf"))
+
+# Merge Rh binary files
+system(command = paste0("plink --bfile ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/Rh_RHCE_2K.vcf --bmerge ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/Rh_RHD_2K.vcf --make-bed --out ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/Rh_RHCE_RHD_2K.vcf"))
+
+# Merge Lewis binary files
+system(command = paste0("plink --bfile ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/Lewis_FUT2_2K.vcf --bmerge ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/Lewis_FUT3_2K.vcf --make-bed --out ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/Lewis_FUT2_FUT3_2K.vcf"))
+
+# Merge P1PK binary files
+system(command = paste0("plink --bfile ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/P1PK_A4GALT_2K.vcf --bmerge ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/P1PK_B3GALNT1_2K.vcf --make-bed --out ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/P1PK_A4GALT_B3GALNT1_2K.vcf"))
+
+# Warning: Variants 'chr4_143997368_C_CAA' and 'chr4_143997368_C_CA' have the
+# same position.
+
+```
+
+### Genotype dosage files
+```{r}
+
+# List of plink binary data set names
+plink_files <- list.files("~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/", 
+                          pattern = c("*.bed$"), full.names = TRUE) # List files once
+
+plink_files <- str_replace_all(plink_files, ".bed", "") # Remove ".bed" in order to create binary data set name
+
+# Remove multigenic single gene files from plink_files
+plink_files <- plink_files[!grepl('MNS_GYPA_2K|MNS_GYPB_2K|MNS_GYPE_2K|MNS_GYPA_GYPB_2K|Rh_RHCE_2K|Rh_RHD_2K|Lewis_FUT2_2K|Lewis_FUT3_2K|P1PK_B3GALNT1_2K|P1PK_A4GALT_2K', 
+                                  plink_files)]
+
+# Create genotype dosage files
+for (file in plink_files) {
+  system(command = paste0("plink --bfile ", file, 
+                          " --recodeA --out ", file, ".dosage"))
+}
+
+```
+
+
+```{r}
+###############################################################################
+### Harmonize dosage files
+
+
+### Import PLINK genotype dosage files
+# List dosage files
+dosage.files <-  list.files("~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/",                           
+                            pattern = c("*.raw$"), 
+                            full.names = TRUE) 
+
+
+# Read dosage files
+# The allele calculated in dosage is the final letter in the variant name
+input_dosage <- lapply(dosage.files, read_table) 
+
+# Remove unnecessary PLINK columns and rename IID to releasedIdentifier
+input_dosage <- lapply(input_dosage, select, -FID, -PAT, -MAT, -SEX, -PHENOTYPE)
+input_dosage <- lapply(input_dosage, rename, releasedIdentifier = IID)
+
+# Name elements in the dosage data list
+dosage.files_split <-  gsub(".*/BG_genes/", "", # Create splitted list
+                            dosage.files) %>% 
+  str_split_fixed(., "_", 2) %>% .[,2] %>% 
+  gsub("_2K.vcf.dosage.raw", '', ., fixed = T)
+names(input_dosage) <- dosage.files_split
+
+# Load important variables for each model
+important_variables <- map(models_info[1:36], function(x) {
+  return(names(x[["variable.importance"]]))
+})
+
+# Selecting phenotypes in "important_variables" matching existing dosage data
+input_phenotypes <- filter(models_info[["Pheno_info"]], Pheno_genes %in% 
+                             names(input_dosage))$Phenotype
+important_variables <- important_variables[input_phenotypes]
+important_variables <- important_variables[!is.na(names(important_variables))]
+
+# List input .bim files
+bim.files <- plink_files %>% paste0(., ".bim")
+
+# Read bim.files
+input_bim <- lapply(bim.files, read_table2, col_names = F)
+
+# Name elements in the input_bim 
+names(input_bim) <- names(input_dosage)
+
+### Modify dosage file
+modified_dosage <- map(names(important_variables), function(x) {
+  print(x) # x = Blood group phenotype
+  
+
+ # Extract blood group gene names listing elements in input_dosage and input_bim
+  GENE_NAME <- filter(models_info[["Pheno_info"]], Phenotype == x)[1, "Pheno_genes"] %>% 
+    unlist # To vector
+  # Select dosage element by gene name
+  DOSAGE_DATA <- input_dosage[[GENE_NAME]]
+  # Important variables as data.frame
+  IMPORTANT_VARS <- str_split_fixed(important_variables[[x]], "_", 5) %>% 
+    data.frame %>% 
+    unite(., "Variant_position", X1, X2)
+  IMPORTANT_VARS <- rename(IMPORTANT_VARS, 
+                           Model_ref = X3, 
+                           Model_alt = X4, 
+                           Model_dosage_allele = X5)
+  IMPORTANT_VARS$Model_variant <- important_variables[[x]]
+  # Input data dosage allele
+  DOSAGE_ALLELE <- str_split(colnames(DOSAGE_DATA)[-1], "_") %>% 
+    map(., function(y) {
+      y[length(y)]
+    }) %>% unlist
+  # Extended bim
+  EXT_BIM <- input_bim[[GENE_NAME]] %>% rename(CHR = X1, 
+                                             Variant_ID = X2,
+                                             Morgans = X3,
+                                             BP = X4,
+                                             Input_A1 = X5,
+                                             Input_A2 = X6)
+  # Add input dosage allele information
+  EXT_BIM$Input_dosage_allele <- DOSAGE_ALLELE
+  # Modify CHR column to include chr and number, e.g. chr9
+  EXT_BIM$CHR <- tolower(EXT_BIM$CHR)
+  if (grepl("chr", EXT_BIM$CHR[1]) == F) {
+    EXT_BIM$CHR <- paste0("chr", EXT_BIM$CHR[1])
+  }
+  
+ # Create "Input_dosage_variant" column based on input data
+  EXT_BIM$Input_dosage_variant <- unite(EXT_BIM, "Input_dosage_variant", 
+                                        Variant_ID, 
+                                        Input_dosage_allele)$Input_dosage_variant
+  
+# Create "Variant position" column based on input data
+  EXT_BIM$Variant_position <-  unite(EXT_BIM,"Variant_position",
+                                     CHR, BP)$Variant_position
+  
+# Filter out non-standard variant coding
+  keep.variant <- (cbind(grepl("A|T|C|G", EXT_BIM$Input_A1), 
+                         grepl("A|T|C|G", EXT_BIM$Input_A2)) %>% 
+                     rowSums(na.rm = T)) == 2
+  EXT_BIM <- EXT_BIM[keep.variant, ]
+  
+ # Identify important variables from input data and 
+  # remove possible multiallelic variant rows
+  IMPORTANT_BIM <- left_join(IMPORTANT_VARS, EXT_BIM, 
+                             by = "Variant_position")
+  IMPORTANT_BIM$Input_A1[is.na(IMPORTANT_BIM$Input_A1)] <- 0
+  BIALLELIC_KEEP <- map(1:nrow(IMPORTANT_BIM), function(y) {
+    (IMPORTANT_BIM[y,"Input_A1"] == IMPORTANT_BIM[y, "Model_ref"]|
+       IMPORTANT_BIM[y,"Input_A1"] == IMPORTANT_BIM[y, "Model_alt"]) %>% 
+      return()
+  }) %>% unlist
+  
+IMPORTANT_BIM <- IMPORTANT_BIM[BIALLELIC_KEEP,]
+  
+# Identify missing variants from input data
+  MISSING_VAR <- setdiff(IMPORTANT_VARS$Model_variant, IMPORTANT_BIM$Model_variant)
+  # Remove missing variants from input dosage data
+  DOSAGE_DATA <- select(DOSAGE_DATA, releasedIdentifier,
+                        IMPORTANT_BIM$Input_dosage_variant)
+
+# Add value 1 to missing variant dosage and change format to data.frame
+  MISSING_VAR_MAT <- matrix(1, nrow = nrow(DOSAGE_DATA), 
+                            ncol = length(MISSING_VAR)) %>% data.frame()
+
+   colnames(MISSING_VAR_MAT) <- MISSING_VAR
+  # Add missing variants to input dosage data
+  DOSAGE_DATA <- cbind(DOSAGE_DATA, MISSING_VAR_MAT)
+  
+# Calculate median dosage values based on input data and replace missing 
+  # values by median value
+  DOSAGE_DATA[DOSAGE_DATA == -9] <- NA 
+  map(2:ncol(DOSAGE_DATA), function(y) {
+    DOSAGE_DATA[,y][is.na(DOSAGE_DATA[,y])] <<- median(DOSAGE_DATA[, y], 
+                                                       na.rm = T) 
+  })
+  
+### Identify dosage allele discrepancy
+INPUT_DOSAGE_DISCR <- IMPORTANT_BIM$Input_dosage_variant[IMPORTANT_BIM$Model_dosage_allele != 
+                                                             IMPORTANT_BIM$Input_dosage_allele]
+  
+# Identify discrepancy alleles from dosage data and change orientation
+map(INPUT_DOSAGE_DISCR, function(y) {
+    DOSAGE_DATA[,y] <<- recode(DOSAGE_DATA[,y], "0" = 2, "1" = 1, "2" = 0) 
+  })
+  
+# Replace input dosage variant names with model variants
+map(2:ncol(DOSAGE_DATA), function(y) {
+    COLUMN_NAME <- colnames(DOSAGE_DATA)[y]
+    MODEL_VAR <- filter(IMPORTANT_BIM, 
+                        Input_dosage_variant == COLUMN_NAME)$Model_variant
+    if(length(MODEL_VAR)>0) colnames(DOSAGE_DATA)[y] <<- MODEL_VAR   
+  })
+  
+  return(DOSAGE_DATA)
+})
+
+
+names(modified_dosage) <- names(important_variables)  
+
+
+```
+
+```{r}
+
+###############################################################################
+### Apply models
+
+# Selecting R11 models and Pheno_info in "models_info" matching existing input data
+models_info <- models_info[c(names(important_variables), 'Pheno_info')]
+
+# Filter Pheno_info to match existing input data
+models_info[["Pheno_info"]] <- filter(models_info[["Pheno_info"]], Phenotype %in% 
+                                        names(important_variables))
+
+# Apply models
+Prediction_results <- lapply(names(models_info)[1:(length(models_info) -1)], function(x) {
+  print(x)
+  out <- predict(models_info[[x]], data = modified_dosage[[x]])
+  out$predictions <- 
+    data.frame(releasedIdentifier = modified_dosage[[x]]$releasedIdentifier,
+               out$predictions)
+  return(out)
+})
+
+
+names(Prediction_results) <- names(models_info)[1:(length(models_info) -1)]
+
+
+```
+# Write out blood group prediction results
+```{r}
+
+# Save in RDS format
+saveRDS(Prediction_results, file = "~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/Blood_group_prediction_R12_results.rds")
+
+# Combined prediction results
+Prediction_tables <- lapply(1:length(Prediction_results), function(x) {
+  TABLE <- Prediction_results[[x]][["predictions"]]
+  return(TABLE)
+})
+
+# Add names to the Prediction_tables
+names(Prediction_tables) <- names(Prediction_results)
+
+Prediction_table <- Prediction_tables %>% reduce(left_join, by = "releasedIdentifier")
+saveRDS(Prediction_table, file = "~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/BG_prediction_table_R12.rds")
+
+###############################################################################
+```
+
+# edit BG_prediction table
+```{r}
+BG_table <- readRDS("~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/BG_prediction_table_R12.rds")
+
+# place the blood group results into a another dataframe, so we don't write over the original results
+BG <- BG_table
+# place the IID column into rowname
+rownames(BG) <- BG[,1]
+# erase the IID column so we can run the function on all columns
+BG <- BG[,-1]
+
+# edit the prediction value
+# >= 0.5 -> 1
+# < 0.5 -> 0
+# function that specifies which imputation values are 0 or 1
+f00 <- function(x) {
+  x <- case_when(
+    x<0.5 ~ 0,
+    x>=0.5 ~ 1)
+x
+}
+
+# run the function on all columns
+BG <- BG %>% mutate_all( ~ f00(.x))
+
+# change rownames to a column
+BG$IID <- rownames(BG)
+
+BG <- BG %>%
+  select("IID", "A", "B", "AB", "O", matches("plus"))
+
+#####
+# edit ABO
+# as one individual can have only A, B, AB or O, place them into one column to avoid problems later in log reg
+# place the ABO values first with pivot_longer to a column "indicator" and then filter those that have value 1 in indicator
+BG <- bg_table_modified %>%
+  pivot_longer(cols = c(A,B,AB,O), names_to = "ABO", values_to = "indicator") %>%
+  filter(indicator==1)
+
+# there seems to be 37 individual less, do these individuals get value 0 in all ABO?
+a <- bg_table_modified %>% filter(A==0 & B==0 & AB==0 & O==0) # 37 individual have so bad imputation pp values, that thay have 0 in all ABO
+# Checked that those 13 individuals that are(in our data set #pheno_cov_basic_noBATCH_R12.tsv.gz, N=281748, N without bg 281735) excluded from #downstream analysis where blood group is needed: none of them have PP values in ABO > #0.5. Hence no ABO blood group can be determined.
+
+# erase indicator
+BG <- BG %>%
+  select(-indicator)
+# change column order 
+BG <- BG[ ,c(1,37,2:36)]
+
+# edit column names; erase "plus"
+names(BG) <- gsub(pattern = "_plus*", replacement = "", x = names(BG))
+
+write_tsv(BG, "~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/BG_table_modified_R12.tsv")
+```
+
+
+# count procentages
+```{r}
+
+BG_res <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/BG_table_modified_R12.tsv")
+
+result_procentages <- BG_res %>% select(-IID) %>%
+  gather(name,value) %>%  # reshape dataset
+  count(name, value)
+
+
+# population level procentages
+result_procentages$procentage <- result_procentages$n / 520173*100
+res <- filter(result_procentages, value == "1" | name == "ABO")
+write_tsv(res, "~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/bg_procentages.tsv")
+
+# population level procentages taken from Verensiirto-opas #https://view.taiqa.com/librismedia/verivalmisteiden-kayton-opas-fi#/page=14
+
+# A   44%           
+# B   17%
+# AB  8%
+# O   31%
+
+# RhD 87%
+
+# R12 data results:
+# A   43.3%
+# B   16.8%
+# AB  8.1%
+# O   31.8%
+
+# D   86.6%
+
+# Our results are equivalent to these
+# -> continue with LogisticRegression.Rmd
+
+```
+
+# count the percentages in GWAS data set
+```{r}
+
+# read in modified BG table and pheno_cov files
+BG_res <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/BG_table_modified_R12.tsv")
+
+pheno_cov <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_basic_noBATCH_R12.tsv.gz")
+
+pheno_cov_BG <- merge(pheno_cov, BG_res, by="IID")
+BG <- pheno_cov_BG[, c(1,38:73)]
+
+result_procentages <- BG %>% select(-IID) %>%
+  gather(name,value) %>%  # reshape dataset
+  count(name, value)
+
+result_procentages$procentage <- result_procentages$n / 281735*100
+res <- filter(result_procentages, value == "1" | name == "ABO")
+
+# GWAS pheno_cov (n=281735, 13 individuals had 0 in all ABO antigens, hence they were filtered out)
+# A 43.2%
+# B 16.8%
+# AB 7.9%
+# O 32.2%
+# RhD 86.1%
+
+```
+
+# count the percentages in BloodDonors in GWAS
+```{r}
+
+BG_BDFG <- pheno_cov_BG[, c(1,37:73)]
+
+BG_BD <- filter(BG_BDFG, BloodDonor=="1") # 53687
+
+result_procentages_BD <- BG_BD %>% select(-c(IID, BloodDonor)) %>%
+  gather(name,value) %>%  # reshape dataset
+  count(name, value)
+
+result_procentages_BD$procentage <- result_procentages_BD$n / 53687*100
+res_BD <- filter(result_procentages_BD, value == "1" | name == "ABO")
+
+# A 41%
+# B 16%
+# AB 6.8%
+# O 36.2%
+# RhD 81.7%
+```
+
+# count the percentages in FinnGen in GWAS
+```{r}
+
+BG_FG <- filter(BG_BDFG, BloodDonor=="0") # 228048
+
+result_procentages_FG <- BG_FG %>% select(-c(IID, BloodDonor)) %>%
+  gather(name,value) %>%  # reshape dataset
+  count(name, value)
+
+result_procentages_FG$procentage <- result_procentages_FG$n / 228048*100
+res_FG <- filter(result_procentages_FG, value == "1" | name == "ABO")
+
+# A 43.7%
+# B 16.8%
+# AB 8.2%
+# O 31.2%
+# RhD 87.1%
+
+```
+
+# copy blood group results to red
+```{r}
+
+# make first folder in home and copy the BG imp results there manually
+# then copy the whole folder to red in terminal
+
+# copy to red
+cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/Blood_group_prediction_R12_results.rds gs://fg-production-sandbox-5-red/clancjo/BG_imputation/"
+system(cmd)
+
+cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/BG_prediction_table_R12.rds gs://fg-production-sandbox-5-red/clancjo/BG_imputation/"
+system(cmd)
+
+```
+
+
+
+
+
+# TÄSTÄ ETEENPÄIN VOI POISTAA????
+
+
+
+
+
+# analyse results
+```{r}
+# read in results
+BG_results <- readRDS("~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/Blood_group_prediction_R12_results.rds")
+BG_table <- readRDS("~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/BG_prediction_table_R12.rds")
+
+
+# edit the result file
+
+df <- BG_results$ABO$predictions
+
+# decide the blood group based on highest probability
+decide_blood_group <- function(df, phenotype, n=Inf) {
+  print(phenotype)
+  df2 <- df %>% 
+    head(n=n) %>% 
+    pivot_longer(cols=-releasedIdentifier) %>% 
+    group_by(releasedIdentifier) %>% 
+    slice_max(order_by = value, n=1, with_ties = FALSE) %>%
+    #mutate(name = case_when(value < 0.8 ~ NA, TRUE ~ name)) %>%
+    mutate(name=name) %>%
+    ungroup()
+  return(df2)
+}
+
+#temp2 <- decide_blood_group(df, 100000)
+
+# test function first for a smaller data set as it is quite slow
+# all_bg <- map(names(imp), function(phenotype) decide_blood_group(imp[[phenotype]]$predictions, phenotype, 100000))
+# names(all_bg) <- names(imp)
+
+# summary(all_bg$ABO$value)
+# summary(all_bg$P1$value)
+##################################################################################################################
+# Run map in parallel
+all_bg <- furrr::future_map(names(BG_results), function(phenotype) decide_blood_group(BG_results[[phenotype]]$predictions, phenotype))
+names(all_bg) <- names(BG_results)
+
+all_bg_df <- imap_dfc(all_bg, function(df, phenotype) { df %>% select({{phenotype}}:=name)})
+
+# Check that the releasedIdentifier are in the same order in each phenotype data frame
+all_releasedIdentifier <- imap_dfc(all_bg, function(df, phenotype) { df %>% select({{phenotype}}:=releasedIdentifier)})
+tmp <- t(all_releasedIdentifier) %>% as_tibble()
+dim(tmp) # 520210
+dim(tmp %>% distinct()) # 520210
+# Yes they are.
+
+# Add releasedIdentifier as the first column
+all_bg_df <- all_bg_df %>% add_column(releasedIdentifier = all_bg$ABO$releasedIdentifier, .before=1)
+
+# these are the results with all blood groups
+write_tsv(all_bg_df, file="~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/all_bg_df_R12.tsv")
+
+
+```
+
+
+
+
+
+################################################################################################
+# TÄSTÄ ETEENPÄIN SUTTUJA/VANHOJA!!!!!!!
+```{r}
+# filter out those that are in our dataset n=281748
+pheno_cov <- read_table("~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_basic_noBATCH_R12.tsv.gz")
+pheno_cov <- pheno_cov %>%
+  select("IID", "BloodDonor")
+
+BG_GWAS <- inner_join(pheno_cov, BG, by="IID")
+
+
+# count procentages in our dataset
+BG_GWAS_procentages <- BG_GWAS %>% select(-IID) %>%
+  gather(name,value) %>%  # reshape dataset
+  count(name, value)
+
+```
+
+
+```{r}
+# place the blood group results into a another dataframe, so we don't write over the original results
+BG <- BG_table
+# place the IID column into rowname
+rownames(BG) <- BG[,1]
+# erase the IID column so we can run the function on all columns
+BG <- BG[,-1]
+
+# edit the prediction value
+# >= 0.5 -> 1
+# < 0.5 -> 0
+# function that specifies which imputation values are 0 or 1
+f00 <- function(x) {
+  x <- case_when(
+    x<0.5 ~ "0",
+    x>=0.5 ~ "1")
+x
+}
+
+# run the function on all columns
+BG <- BG %>% mutate_all( ~ f00(.x))
+
+BG$IID <- rownames(BG)
+
+BG <- BG %>%
+  select("IID", "A", "B", "AB", "O", matches("plus"))
+
+write_tsv(BG, "~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_imputation/BG_table_modified_R12.tsv")
+
+```
+
+
+# logistic regression
+```{r}
+
+#############################################################################################
+# NÄMÄ KOKEILUJA, LOG REG tehdään LogisticRegression skriptillä!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+#############################################################################################
+
+# erase extra columns from BG_GWAS data frame
+# P1 as all the individuals are P1 plus accroding th eimputation results -> not a valid result
+# A1, A2 as the procentages are not valid
+# HPA1a, HPA1b
+# hrB, hrS as they correlate strongly with e and have no clinical importance
+BG_GWAS <- BG_GWAS %>% select(-c(P1_plus,A1_plus,A2_plus,HPA1a_plus,HPA1b_plus,hrB_plus, hrS_plus))
+
+
+covariates <- setdiff(colnames(BG_GWAS), c("IID", "BloodDonor"))
+paste(covariates, collapse = ",")
+# A,B,AB,O,Ytb_plus,Coa_plus,Cob_plus,Doa_plus,Dob_plus,Fya_plus,Fyb_plus,Lsa_plus,K_plus,Kpa_plus,Ula_plus,Jka_plus,Jkb_plus,LWb_plus,Lea_plus,Leb_plus,Lua_plus,M_plus,N_plus,S_plus,s_plus,C_plus,c_plus,D_plus,E_plus,e_plus,Cw_plus,Cx_plus
+
+model_log <- glm(BloodDonor ~ A + B + AB + O + Ytb_plus + Coa_plus + Cob_plus + Doa_plus + Dob_plus + Fya_plus + Fyb_plus + Lsa_plus + K_plus + Kpa_plus + Ula_plus + Jka_plus + Jkb_plus + LWb_plus + Lea_plus + Leb_plus + Lua_plus + M_plus + N_plus + S_plus + s_plus + C_plus + c_plus + D_plus + E_plus + e_plus + Cw_plus + Cx_plus, family=binomial(link = logit), data=BG_GWAS)
+
+# no warnings
+
+summary(model_log)
+
+```
+
+# vif
+```{r}
+
+library(car)
+
+vif_model_log <- as.data.frame(vif(model_log))
+
+# joku pielessä: ABO arvot hurjat!!! JATKA TÄSTÄ!!!!!!!!!!
+
+
+```
+
+# forest plot
+```{r}
+#names(model_log$coefficients)
+# confidence intervals
+#df <- tidy(model_log) %>% mutate(low = estimate - 2*std.error, high = estimate + 2*std.error) 
+#df <- df[-1,] #remove the intercept
+
+summary(model_log)
+
+a <- as.data.frame(confint.default(model_log)) # confident intervals
+a$names <- rownames(a) # names of the covariates
+a$estimate <- model_log$coefficients # estimate of the covariates
+colnames(a)[1] <- "low"
+colnames(a)[2] <- "high"
+a <- a[-1,] #remove the intercept
+
+# forest plot
+p <- a %>%
+  ggplot(aes(x=estimate, y=names)) +
+  geom_point(aes(x=estimate), shape=15, size=0.5) +
+  geom_linerange(aes(xmin=low, xmax=high))
+p
+```
+
+
+
+#################################################################################
+
+# old script from this onwards
+```{r setup, include=FALSE}
+###############################################################################
+### Applying blood group imputation models
+###############################################################################
+
+library(tidyverse)
+#library(caret)
+#library(ranger)
+#library(e1071)
+#library(furrr)
+#plan(multisession, workers=14)
+
+```
+
+
+```{r readata}
+###############################################################################
+### Prerequisites
+# 1. PLINK 1.90 https://www.cog-genomics.org/plink/
+# 2. bcftools https://samtools.github.io/bcftools/bcftools.html 
+# 3. Folders data and results (and src)
+# 4. results/Blood_group_imputation_models_genes.rds
+# 5. Chromosomal genotype vcfs (gzipped) in folder data/Imputation_ref
+#    example: data/Imputation_ref/your_data_chr1.vcf.gz
+# 6. Folder data/BG_genes/
+
+###############################################################################
+### Import models and blood group information (models copied with gsutil from BSBB GitHub to C:users/clancjo and then further to /finngen/green)
+
+# old models (R4?)
+# models_info <- readRDS("/finngen/green/230525_Blood_group_imputation_models_genes.rds")
+
+# R11 models
+models_info <- readRDS("/finngen/green/Blood_group_prediction_R11_models_genes.rds")
+
+###############################################################################
+### Format genotype data
+
+### Extract blood group genes (+-2K) from chromosomal vcf files
+
+# Prerequisite: Chromosomal genotype vcfs in folder data/Imputation_ref
+# Output folder data/BG_genes
+
+```
+
+```{r vcfprocessing}
+map(1:nrow(models_info[["BG_gene_rf"]]), function(i) {
+  CHR <- models_info[["BG_gene_rf"]][i, "chromosome_name"]
+  BEG <- models_info[["BG_gene_rf"]][i, "rf_start_position"]
+  END <- models_info[["BG_gene_rf"]][i, "rf_end_position"]
+  BG <- models_info[["BG_gene_rf"]][i, "BG_system"]
+  GENE <- models_info[["BG_gene_rf"]][i, "hgnc_symbol"]
+  system(command = 
+           paste0("bcftools view -r ", "chr", CHR, ":", BEG, "-", END,
+                  " /finngen/library-red/finngen_R12/genotype_2.0/data/finngen_R12_chr", CHR, 
+                  ".vcf.gz -Ov -o ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/", 
+                  BG, "_", GENE, "_2K.vcf"))
+}) %>% invisible
+
+# [W::hts_idx_load3] The index file is older than the data file: /finngen/library-red/finngen_R12/genotype_2.0/data/finngen_R12_chr1.vcf.gz.tbi
+
+# johtuuko siitä, että genotyyppifileet R12 päivitettiin FG toimesta?
+
+```
+
+```{r createdosage}
+
+
+### Blood group gene vcf to PLINK files
+
+# List vcf files
+vcf_files <- list.files(path = "~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/", pattern = "*.vcf$", full.names = TRUE)
+
+# Convert vcf to plink binary data set
+for (file in vcf_files) {
+  command <- paste0("plink --vcf ", file, " --double-id --make-bed --out ", file)
+  cat(command,"\n")
+  system(command)
+}        # tämä koodin rakenne tekee ensin komennon (command), jonka jälkeen vasta ajaa komennon (system(command))
+        # vrt ylhäälläolevaan koodin rakenteeseen, jossa haetaan vcf fileistä leikattavat alueet models.infon avulla
+
+### Merged binary files for multi-gene phenotypes
+
+# Merge MNS binary files
+system(command = paste0("plink --bfile ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/MNS_GYPA_2K.vcf --bmerge ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/MNS_GYPB_2K.vcf --make-bed --out ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/MNS_GYPA_GYPB_2K.vcf"))
+
+system(command = paste0("plink --bfile ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/MNS_GYPA_GYPB_2K.vcf --bmerge ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/MNS_GYPE_2K.vcf --make-bed --out ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/MNS_GYPA_GYPB_GYPE_2K.vcf"))
+
+# Merge Rh binary files
+system(command = paste0("plink --bfile ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/Rh_RHCE_2K.vcf --bmerge ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/Rh_RHD_2K.vcf --make-bed --out ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/Rh_RHCE_RHD_2K.vcf"))
+
+# Merge Lewis binary files
+system(command = paste0("plink --bfile ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/Lewis_FUT2_2K.vcf --bmerge ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/Lewis_FUT3_2K.vcf --make-bed --out ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/Lewis_FUT2_FUT3_2K.vcf"))
+
+# Merge P1PK binary files
+system(command = paste0("plink --bfile ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/P1PK_A4GALT_2K.vcf --bmerge ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/P1PK_B3GALNT1_2K.vcf --make-bed --out ~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/P1PK_A4GALT_B3GALNT1_2K.vcf"))
+
+```
+
+
+```{r readdosage}
+
+### Genotype dosage files
+
+# List of plink binary data set names
+plink_files <- list.files("~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/", 
+                          pattern = c("*.bed$"), full.names = TRUE) # List files once
+plink_files <- str_replace_all(plink_files, ".bed", "") # Remove ".bed" in order to create binary data set name
+
+# Remove multigenic single gene files from plink_files
+plink_files <- plink_files[!grepl('MNS_GYPA_2K|MNS_GYPB_2K|MNS_GYPE_2K|MNS_GYPA_GYPB_2K|Rh_RHCE_2K|Rh_RHD_2K|Lewis_FUT2_2K|Lewis_FUT3_2K|P1PK_B3GALNT1_2K|P1PK_A4GALT_2K', 
+                                  plink_files)]
+
+# Create genotype dosage files
+for (file in plink_files) {
+  system(command = paste0("plink --bfile ", file, 
+                          " --recodeA --out ", file, ".dosage"))
+}
+
+```
+
+
+```{r }
+
+###############################################################################
+### Harmonize dosage files
+
+### Import PLINK genotype dosage files
+# List dosage files
+dosage.files <-  list.files("~/proj/GWAS_blooddonor_vs_FinnGen/data/BG_genes/",                           
+                            pattern = c("*.raw$"), 
+                            full.names = TRUE) 
+
+
+
+# Read dosage files
+# The allele calculated in dosage is the final letter in the variant name
+input_dosage <- lapply(dosage.files, read_table2) 
+
+# Remove unnecessary columns and rename IID to releasedIdentifier
+input_dosage <- lapply(input_dosage, select, -FID, -PAT, -MAT, -SEX, -PHENOTYPE)
+input_dosage <- lapply(input_dosage, rename, releasedIdentifier = IID)
+
+# Name elements in the dosage data list
+dosage.files_split <-  gsub(".*/BG_genes/", "", # Create splitted list
+                            dosage.files) %>% 
+  str_split_fixed(., "_", 2) %>% .[,2] %>% 
+  gsub("_2K.vcf.dosage.raw", '', ., fixed = T)
+
+
+names(input_dosage) <- dosage.files_split   
+
+```
+
+```{r noneed}
+
+#####################################################################
+# no need to do lines 111-237 (these are for harmonizing the data)
+#####################################################################
+
+# Load important variables for each model
+important_variables <- map(models_info[1:36], function(x) {
+  return(names(x[["variable.importance"]]))
+})
+
+# Selecting phenotypes in "important_variables" matching existing dosage data
+input_phenotypes <- filter(models_info[["Pheno_info"]], Pheno_genes %in% 
+                             names(input_dosage))$Phenotype
+important_variables <- important_variables[input_phenotypes]
+important_variables <- important_variables[!is.na(names(important_variables))]  
+
+################################################################################################################################
+
+# List input .bim files
+bim.files <- plink_files %>% paste0(., ".bim")
+
+# Read bim.files
+input_bim <- lapply(bim.files, read_table2, col_names = F)
+
+# Name elements in the input_bim 
+names(input_bim) <- names(input_dosage)   
+
+### Modify dosage file
+modified_dosage <- map(names(important_variables), function(x) {
+  print(x) # x = Blood group phenotype
+  
+  # Extract blood group gene names listing elements in input_dosage and input_bim
+  GENE_NAME <- filter(models_info[["Pheno_info"]], Phenotype == x)[1, "Pheno_genes"] %>% 
+    unlist # To vector
+  # Select dosage element by gene name
+  DOSAGE_DATA <- input_dosage[[GENE_NAME]]
+  # Important variables as data.frame
+  IMPORTANT_VARS <- str_split_fixed(important_variables[[x]], "_", 5) %>% 
+    data.frame %>% 
+    unite(., "Variant_position", X1, X2)
+  IMPORTANT_VARS <- rename(IMPORTANT_VARS, 
+                           Model_ref = X3, 
+                           Model_alt = X4, 
+                           Model_dosage_allele = X5)
+  IMPORTANT_VARS$Model_variant <- important_variables[[x]]
+  # Input data dosage allele
+  DOSAGE_ALLELE <- str_split(colnames(DOSAGE_DATA)[-1], "_") %>% 
+    map(., function(y) {
+      y[length(y)]
+    }) %>% unlist
+  # Extended bim
+  EXT_BIM <- input_bim[[GENE_NAME]] %>% rename(CHR = X1, 
+                                             Variant_ID = X2,
+                                             Morgans = X3,
+                                             BP = X4,
+                                             Input_A1 = X5,
+                                             Input_A2 = X6)
+  # Add input dosage allele information
+  EXT_BIM$Input_dosage_allele <- DOSAGE_ALLELE
+  # Modify CHR column to include chr and number, e.g. chr9
+  EXT_BIM$CHR <- tolower(EXT_BIM$CHR)
+  if (grepl("chr", EXT_BIM$CHR[1]) == F) {
+    EXT_BIM$CHR <- paste0("chr", EXT_BIM$CHR[1])
+  }
+ 
+  # Create "Input_dosage_variant" column based on input data
+  EXT_BIM$Input_dosage_variant <- unite(EXT_BIM, "Input_dosage_variant", 
+                                        Variant_ID, 
+                                        Input_dosage_allele)$Input_dosage_variant
+  
+  # Create "Variant position" column based on input data
+  EXT_BIM$Variant_position <-  unite(EXT_BIM,"Variant_position",
+                                     CHR, BP)$Variant_position
+  
+  # Filter out non-standard variant coding
+  keep.variant <- (cbind(grepl("A|T|C|G", EXT_BIM$Input_A1), 
+                         grepl("A|T|C|G", EXT_BIM$Input_A2)) %>% 
+                     rowSums(na.rm = T)) == 2
+  EXT_BIM <- EXT_BIM[keep.variant, ]
+  
+  # Identify important variables from input data and 
+  # remove possible multiallelic variant rows
+  IMPORTANT_BIM <- left_join(IMPORTANT_VARS, EXT_BIM, 
+                             by = "Variant_position")
+  IMPORTANT_BIM$Input_A1[is.na(IMPORTANT_BIM$Input_A1)] <- 0
+  BIALLELIC_KEEP <- map(1:nrow(IMPORTANT_BIM), function(y) {
+    (IMPORTANT_BIM[y,"Input_A1"] == IMPORTANT_BIM[y, "Model_ref"]|
+       IMPORTANT_BIM[y,"Input_A1"] == IMPORTANT_BIM[y, "Model_alt"]) %>% 
+      return()
+  }) %>% unlist
+  
+  IMPORTANT_BIM <- IMPORTANT_BIM[BIALLELIC_KEEP,]
+  
+  # Identify missing variants from input data
+  MISSING_VAR <- setdiff(IMPORTANT_VARS$Model_variant, IMPORTANT_BIM$Model_variant)
+  # Remove missing variants from input dosage data
+  DOSAGE_DATA <- select(DOSAGE_DATA, releasedIdentifier,
+                        IMPORTANT_BIM$Input_dosage_variant)
+  # Add value 1 to missing variant dosage and change format to data.frame
+  MISSING_VAR_MAT <- matrix(1, nrow = nrow(DOSAGE_DATA), 
+                            ncol = length(MISSING_VAR)) %>% data.frame()
+  colnames(MISSING_VAR_MAT) <- MISSING_VAR
+  # Add missing variants to input dosage data
+  DOSAGE_DATA <- cbind(DOSAGE_DATA, MISSING_VAR_MAT)
+  
+  # Calculate median dosage values based on input data and replace missing 
+  # values by median value
+  DOSAGE_DATA[DOSAGE_DATA == -9] <- NA 
+  map(2:ncol(DOSAGE_DATA), function(y) {
+    DOSAGE_DATA[,y][is.na(DOSAGE_DATA[,y])] <<- median(DOSAGE_DATA[, y], 
+                                                       na.rm = T) 
+  })  
+  
+  ### Identify dosage allele discrepancy
+  INPUT_DOSAGE_DISCR <- IMPORTANT_BIM$Input_dosage_variant[IMPORTANT_BIM$Model_dosage_allele != 
+                                                             IMPORTANT_BIM$Input_dosage_allele]
+  # Identify discrepancy alleles from dosage data and change orientation
+  map(INPUT_DOSAGE_DISCR, function(y) {
+    # y <- "chr18_45708874_A_T_T"
+    DOSAGE_DATA[,y] <<- recode(DOSAGE_DATA[,y], "0" = 2, "1" = 1, "2" = 0) 
+  })
+  
+  # Replace input dosage variant names with model variants
+  map(2:ncol(DOSAGE_DATA), function(y) {
+    COLUMN_NAME <- colnames(DOSAGE_DATA)[y]
+    MODEL_VAR <- filter(IMPORTANT_BIM, 
+                        Input_dosage_variant == COLUMN_NAME)$Model_variant
+ 
+    if(length(MODEL_VAR)>0) colnames(DOSAGE_DATA)[y] <<- MODEL_VAR   
+  })
+  
+  return(DOSAGE_DATA)
+})
+
+names(modified_dosage) <- names(important_variables)
+
+```
+
+
+```{r}
+
+# Apply models
+
+# Selecting RF models and Pheno_info in "models_info" matching existing input data
+models_info <- models_info[c(names(important_variables), 'Pheno_info')]      # älä aja tätä
+
+# Filter Pheno_info to match existing input data
+models_info[["Pheno_info"]] <- filter(models_info[["Pheno_info"]], "Phenotype" %in%
+                                        names(important_variables))          # älä aja tätä
+
+
+```
+
+# modified the RhC and RhD modified_dosage data
+```{r}
+
+# to find out the discerepancy between model and data
+# setdiff(names(models_info[["C"]]$variable.importance),colnames(modified_dosage[["C"]]))
+
+tmp <- modified_dosage[["C"]]
+tmp[["chr1_25402175_CCTGTCTGT_CCTGTCTGTCTGTCTGT_CCTGTCTGTCTGTCTGT"]] <- 0
+modified_dosage[["C"]] <- tmp
+
+tmp <- modified_dosage[["D"]]
+tmp[["chr1_25402175_CCTGTCTGT_CCTGTCTGTCTGTCTGT_CCTGTCTGTCTGTCTGT"]] <- 0
+modified_dosage[["D"]] <- tmp
+
+# checked from genotype browser -> R11 has different variant (multiallelic) at this position
+
+```
+
+
+```{r imputation}
+# Apply models
+Imputation_results <- lapply(names(models_info)[1:(length(models_info) -1)], function(x) {
+  print(x)
+  # x <- "Jka"
+  out <- predict(models_info[[x]], data = modified_dosage[[x]]) 
+  out$predictions <- 
+    data.frame(releasedIdentifier = modified_dosage[[x]]$releasedIdentifier, 
+               out$predictions)
+  return(out)
+})
+
+names(Imputation_results) <- names(models_info)[1:(length(models_info) -1)]
+```
+
+# write out the results
+```{r}
+
+saveRDS(Imputation_results, file="~/proj/GWAS_blooddonor_vs_FinnGen/results/bg_imputation.rds")
+saveRDS(Imputation_results, file="~/proj/GWAS_blooddonor_vs_FinnGen/results/bg_imputation_R12data_R11models.rds")
+
+```
+
+
+######################
+
+# analyse results
+```{r}
+
+imp <- readRDS("~/proj/GWAS_blooddonor_vs_FinnGen/results/bg_imputation.rds")
+imp
+
+#ABO <- imp$ABO
+#ABO_freq <- sum(ABO$predictions["A"]) # 204667.8
+#sum(ABO$predictions["B"]) # 79568.77
+#sum(ABO$predictions["AB"]) # 38201.69
+#sum(ABO$predictions["O"]) # 151242.7
+# 151242.7/473481
+#[1] 0.3194272
+
+ABO_sums <- c(sum(ABO$predictions["A"]),sum(ABO$predictions["B"]), sum(ABO$predictions["AB"]), sum(ABO$predictions["O"])) 
+ABO_freqs <- data.frame(name = c("A", "B", "AB", "O"), ABO_sums/sum(ABO_sums))
+ABO_freqs$sums <- c(sum(ABO$predictions["A"]),sum(ABO$predictions["B"]), sum(ABO$predictions["AB"]), sum(ABO$predictions["O"])) 
+colnames(ABO_freqs)[2] <- "Freq"
+
+# ABO frequencies in VPU (Table 1, kolmas osatyö, those that have NA values have been erased from the total number, hence N=193716)
+# A 0.4015
+# B 0.1677
+# AB 0.07546
+# O 0.3554
+
+```
+
+# edit imputation results for GWAS covariate file
+```{r}
+
+df <- imp$ABO$predictions
+
+# decide the blood group based on highest probability and filter out those with probability less than 0.6
+decide_blood_group <- function(df, phenotype, n=Inf) {
+  print(phenotype)
+  df2 <- df %>% 
+    head(n=n) %>% 
+    pivot_longer(cols=-releasedIdentifier) %>% 
+    group_by(releasedIdentifier) %>% 
+    slice_max(order_by = value, n=1, with_ties = FALSE) %>%
+    #mutate(name = case_when(value < 0.8 ~ NA, TRUE ~ name)) %>%
+    mutate(name=name) %>%
+    ungroup()
+  return(df2)
+}
+
+#temp <- decide_blood_group(df, 1000)
+#temp2 <- decide_blood_group(df, 100000)
+
+# test function first for a smaller data set as it is quite slow
+# all_bg <- map(names(imp), function(phenotype) decide_blood_group(imp[[phenotype]]$predictions, phenotype, 100000))
+# names(all_bg) <- names(imp)
+
+# summary(all_bg$ABO$value)
+# summary(all_bg$P1$value)
+##################################################################################################################
+# Run map in parallel
+all_bg2 <- furrr::future_map(names(imp), function(phenotype) decide_blood_group(imp[[phenotype]]$predictions, phenotype))
+names(all_bg2) <- names(imp)
+
+all_bg2_df <- imap_dfc(all_bg2, function(df, phenotype) { df %>% select({{phenotype}}:=name)})
+
+# Check that the releasedIdentifier are in the same order in each phenotype data frame
+all_releasedIdentifier <- imap_dfc(all_bg2, function(df, phenotype) { df %>% select({{phenotype}}:=releasedIdentifier)})
+tmp <- t(all_releasedIdentifier) %>% as_tibble()
+dim(tmp)
+dim(tmp %>% distinct())
+# Yes they are.
+
+# Add releasedIdentifier as the first column
+all_bg2_df <- all_bg2_df %>% add_column(releasedIdentifier = all_bg2$ABO$releasedIdentifier, .before=1)
+
+# this is the result file with filtered PP-value (< 0.6 = NA)
+saveRDS(all_bg2_df2, file="~/proj/GWAS_blooddonor_vs_FinnGen/results/all_bg2_df2.rds")
+
+# this is the result file with all blood groups
+saveRDS(all_bg2_df, file="~/proj/GWAS_blooddonor_vs_FinnGen/results/all_bloodgroups.rds")
+
+# Error in `dplyr::bind_cols()`:
+# ! Can't recycle `..1` (size 473681) to match `..25` (size 473682).
+# Backtrace:
+# 1. purrr::map_dfc(...)
+# 2. dplyr::bind_cols(res)
+#####
+# one donor had exactly same probability in two bg in S
+# both were included in the all_bg2 file
+# edited the function for the next time with with_ties = FALSE parameter to function slice_max
+
+temp <- distinct(all_bg2$S)
+dim(temp)
+all_bg2$S <- temp
+
+# all_bg2 is now ready to be edited for GWAS covariate file
+
+saveRDS(all_bg2, file="~/proj/GWAS_blooddonor_vs_FinnGen/results/all_bg2.rds")
+
+# bg_imputation <- readRDS("~/proj/GWAS_blooddonor_vs_FinnGen/results/bg_imputation.rds")
+
+
+######################################################################
+
+# calculate the amounts of each blood group for Kati 24.8.2023
+
+result_procentages <- all_bg2_df2 %>% select(-releasedIdentifier) %>%
+  gather(name,value) %>%  # reshape dataset
+  count(name, value)
+
+result_procentages$procentage <- result_procentages$n / 473681*100
+
+result_procentages$procentage <- format(result_procentages$procentage, scientific = FALSE)
+
+write_tsv(result_procentages, "~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_result_procentages.tsv")
+
+cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_result_procentages.tsv gs://fg-production-sandbox-5-red/"
+system(cmd)
+
+#########
+
+# calculate the results again, as filtering based on PP value was 0.7
+
+result_procentages_07 <- all_bg2_df %>% select(-releasedIdentifier) %>%
+  gather(name,value) %>%  # reshape dataset
+  count(name, value)
+
+result_procentages_07$procentage <- result_procentages_07$n / 473681*100
+
+result_procentages_07$procentage <- format(result_procentages_07$procentage, scientific = FALSE)
+
+write_tsv(result_procentages_07, "~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_result_procentages_07.tsv")
+
+cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_result_procentages_07.tsv gs://fg-production-sandbox-5-red/"
+system(cmd)
+
+#######
+
+# calculate the results again, as filtering based on PP value was 0.8
+
+result_procentages_08 <- all_bg2_df %>% select(-releasedIdentifier) %>%
+  gather(name,value) %>%  # reshape dataset
+  count(name, value)
+
+result_procentages_08$procentage <- result_procentages_08$n / 473681*100
+
+result_procentages_08$procentage <- format(result_procentages_08$procentage, scientific = FALSE)
+
+write_tsv(result_procentages_08, "~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_result_procentages_08.tsv")
+
+cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_result_procentages_08.tsv gs://fg-production-sandbox-5-red/"
+system(cmd)
+
+########
+
+# calculate the results again, no filtering
+
+result_procentages_all <- all_bg2_df %>% select(-releasedIdentifier) %>%
+  gather(name,value) %>%  # reshape dataset
+  count(name, value)
+
+result_procentages_all$procentage <- result_procentages_all$n / 473681*100
+
+result_procentages_all$procentage <- format(result_procentages_all$procentage, scientific = FALSE)
+
+write_tsv(result_procentages_all, "~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_result_procentages_all.tsv")
+
+cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/results/BG_result_procentages_all.tsv gs://fg-production-sandbox-5-red/"
+system(cmd)
+
+```
+
+
+```{r }
+C_models <- names(models_info[["C"]]$variable.importance)
+D_models <- names(models_info[["D"]]$variable.importance)
+C_dosage <- colnames(modified_dosage[["C"]])
+D_dosage <- colnames(modified_dosage[["D"]])
+P1_dosage <- colnames(modified_dosage[["P1"]])
+
+
+# > setdiff(names(models_info[["ABO"]]$variable.importance),colnames(input_dosage[["ABO"]]))
+# [1] "chr9_133252988_T_TCATTCTTTCCTGCCCTCAGACTTC_TCATTCTTTCCTGCCCTCAGACTTC"
+
+
+```
+
+
+
+
