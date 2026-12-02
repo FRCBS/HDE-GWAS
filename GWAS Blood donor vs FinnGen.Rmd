@@ -26,8 +26,8 @@ knitr::opts_chunk$set(echo = TRUE)
 ## -----------------------------------------------
 
 # read in covariate data from FinnGen red library
-covars <- fread('/finngen/library-red/finngen_R12/analysis_covariates/R12_COV_PHENO_V2.FID.txt.gz', data.table=F) # n=500348
-# covars <- fread('/finngen/library-red/finngen_R12/analysis_covariates/R12_COV_PHENO_V1.FID.txt.gz', data.table=F) # n=498278
+covars <- fread('/finngen/library-red/finngen_R12/analysis_covariates/R12_COV_PHENO_V2.FID.txt.gz', data.table=F) 
+# covars <- fread('/finngen/library-red/finngen_R12/analysis_covariates/R12_COV_PHENO_V1.FID.txt.gz', data.table=F) 
 #/finngen/library-red/finngen_R12/analysis_covariates
 # edit the region names
 covars$regionofbirthname <- gsub('-| ', '', covars$regionofbirthname) %>% 
@@ -35,10 +35,10 @@ covars$regionofbirthname <- gsub('-| ', '', covars$regionofbirthname) %>%
 # select only some of the covariates (from regenie_example_R12.json file, FID,IID,BMI,regionofbirthname,cohort added)
 covars <- dplyr::select(covars, c(FID,IID,BMI,regionofbirthname,cohort,SEX_IMPUTED,AGE_AT_DEATH_OR_END_OF_FOLLOWUP,PC1,PC2,PC3,PC4,PC5,PC6,PC7,PC8,PC9,PC10,IS_FINNGEN2_CHIP,BATCH_DS1_BOTNIA_Dgi_norm,BATCH_DS10_FINRISK_Palotie_norm,BATCH_DS11_FINRISK_PredictCVD_COROGENE_Tarto_norm,BATCH_DS12_FINRISK_Summit_norm,BATCH_DS13_FINRISK_Bf_norm,BATCH_DS14_GENERISK_norm,BATCH_DS15_H2000_Broad_norm,BATCH_DS16_H2000_Fimm_norm,BATCH_DS17_H2000_Genmets_norm_relift,BATCH_DS18_MIGRAINE_1_norm_relift,BATCH_DS19_MIGRAINE_2_norm,BATCH_DS2_BOTNIA_T2dgo_norm,BATCH_DS20_SUPER_1_norm_relift,BATCH_DS21_SUPER_2_norm_relift,BATCH_DS22_TWINS_1_norm,BATCH_DS23_TWINS_2_norm_nosymmetric,BATCH_DS24_SUPER_3_norm,BATCH_DS25_BOTNIA_Regeneron_norm,BATCH_DS26_DIREVA_norm,BATCH_DS27_NFBC66_norm,BATCH_DS28_NFBC86_norm,BATCH_DS3_COROGENE_Sanger_norm,BATCH_DS4_FINRISK_Corogene_norm,BATCH_DS5_FINRISK_Engage_norm,BATCH_DS6_FINRISK_FR02_Broad_norm_relift,BATCH_DS7_FINRISK_FR12_norm,BATCH_DS8_FINRISK_Finpcga_norm,BATCH_DS9_FINRISK_Mrpred_norm))
 
-# filter out those that are younger than 18 years as they can't be blood donors
+# filter out those that are younger than 18 years
 covars <- covars %>%
   filter(AGE_AT_DEATH_OR_END_OF_FOLLOWUP >= 18.0)             
-min(covars$AGE_AT_DEATH_OR_END_OF_FOLLOWUP) # 18 # n=497293
+min(covars$AGE_AT_DEATH_OR_END_OF_FOLLOWUP) 
 #############################################################
 # this block is needed if you want to adjust GWAS with blood groups
 
@@ -54,13 +54,13 @@ min(covars$AGE_AT_DEATH_OR_END_OF_FOLLOWUP) # 18 # n=497293
 
 # erase those individuals with NA values
 covars <- covars %>% na.omit
-covars %>% dim() # n=359707
+covars %>% dim() 
 
 
 # BB cohort
 cohorts <- covars[, c('IID', 'cohort')]
 cohorts %>% dim # n=359707
-cohorts$cohort %>% table # n=53688 BB
+cohorts$cohort %>% table 
 
 ################################################################################
 # this bock is only needed if you want to compare to FRCBS data
@@ -82,16 +82,16 @@ cohorts$cohort %>% table # n=53688 BB
 # combine BB and donor status
 # intersect(bb.cohort$IID, blooddon$FINNGENID) %>% length # n=45526
 # blood.donors <- c(bb.cohort$IID, blooddon$FINNGENID) %>% unique
-# length(blood.donors) # n=56212 
+# length(blood.donors) 
 ########################################################################
 
 # final PC quality filtered samples
 samples <- fread('/finngen/library-red/finngen_R12/pca_1.0/data/finngen_R12_final_samples.txt', data.table=F, header=F)
-samples %>% dim() # 500737
+samples %>% dim() 
 
 # keep only QC samples in covars
 covars <- filter(covars, IID %in% samples$V1) %>% na.omit
-covars %>% dim # n=359707
+covars %>% dim # 
 
 
 ## -----------------------------------------------
@@ -106,7 +106,7 @@ covars %>% dim # n=359707
 #                    BloodDonor=ifelse(covars$IID %in% blood.donors, 1, 0))
 # check
 # intersect(blood.donors, (pheno %>% filter(BloodDonor==1) %>% .$IID)) %>% length() # n=49589
-# all(covars$IID==pheno$IID) # TRUE
+# all(covars$IID==pheno$IID) 
 ################################################################
 
 # edit phenotype file so as following. blood donor vs. others; 1 vs. 0
@@ -115,23 +115,23 @@ pheno <- data.frame(covars[, 1:2],
 
 
 table(pheno$BloodDonor)
-# 53688 cases and 306019
+
 
 ########################################################
 # this block is needed if you want to adjust GWAS with blood groups
 
 # bg P1 has only one value, hence the code above doesn't work
-# table(covars$P1) # P1_plus 299815
+# table(covars$P1)
 
 # erase column P1 from covars file
 # covars <- covars %>% select(-P1)
 #########################################################
 
 # edit covariate data so, that in each column is one variable with value 1 or 0. In other words, change categorical covars to numeric
-covars <- data.frame(covars[, 1:2], model.matrix( ~ .+0, data=covars %>% select(-c("FID", "IID", "cohort")))) # hajauttaa maakunnat omiksi sarakkeisiinsa (ei koske FID, IID eikä cohort sarakkeisiin)
+covars <- data.frame(covars[, 1:2], model.matrix( ~ .+0, data=covars %>% select(-c("FID", "IID", "cohort")))) 
 
 
-#covars <- covars %>% dplyr::select(-SEXmale) # remove because SEXfemale already exists             
+#covars <- covars %>% dplyr::select(-SEXmale)             
 #covars %>% dim             
         
 ```
@@ -142,7 +142,6 @@ covars <- data.frame(covars[, 1:2], model.matrix( ~ .+0, data=covars %>% select(
 pheno_cov <- inner_join(covars, pheno, by = c("IID", "FID"))
 
 #pheno_cov <- pheno_cov %>% mutate(SEX_IMPUTED = as.integer(SEX_IMPUTED=="female")) # female = 1
-# as.integer muuttaa automaattisesti TRUE arvon kokonaisluvuksi
 
 ################
 # select only those covariates that have at least 5 blood donors in them
@@ -151,7 +150,7 @@ covariates <- setdiff(colnames(pheno_cov), c("FID", "IID", "BloodDonor"))
 paste(covariates, collapse = ",")
 "BMI,regionofbirthnameAbroad,regionofbirthnameAland,regionofbirthnameCentralFinland,regionofbirthnameCentralOstrobothnia,regionofbirthnameEtelaSavo,regionofbirthnameKainuu,regionofbirthnameKantaHame,regionofbirthnameKymenlaakso,regionofbirthnameLapland,regionofbirthnameNorthKarelia,regionofbirthnameNorthOstrobothnia,regionofbirthnameOstrobothnia,regionofbirthnamePaijatHame,regionofbirthnamePirkanmaa,regionofbirthnamePohjoisSavo,regionofbirthnameRegion_ceded_to_Soviet,regionofbirthnameSatakunta,regionofbirthnameSouthKarelia,regionofbirthnameSouthOstrobothnia,regionofbirthnameUusimaa,regionofbirthnameVarsinaisSuomi,SEX_IMPUTED,AGE_AT_DEATH_OR_END_OF_FOLLOWUP,PC1,PC2,PC3,PC4,PC5,PC6,PC7,PC8,PC9,PC10,IS_FINNGEN2_CHIP,BATCH_DS1_BOTNIA_Dgi_norm,BATCH_DS10_FINRISK_Palotie_norm,BATCH_DS11_FINRISK_PredictCVD_COROGENE_Tarto_norm,BATCH_DS12_FINRISK_Summit_norm,BATCH_DS13_FINRISK_Bf_norm,BATCH_DS14_GENERISK_norm,BATCH_DS15_H2000_Broad_norm,BATCH_DS16_H2000_Fimm_norm,BATCH_DS17_H2000_Genmets_norm_relift,BATCH_DS18_MIGRAINE_1_norm_relift,BATCH_DS19_MIGRAINE_2_norm,BATCH_DS2_BOTNIA_T2dgo_norm,BATCH_DS20_SUPER_1_norm_relift,BATCH_DS21_SUPER_2_norm_relift,BATCH_DS22_TWINS_1_norm,BATCH_DS23_TWINS_2_norm_nosymmetric,BATCH_DS24_SUPER_3_norm,BATCH_DS25_BOTNIA_Regeneron_norm,BATCH_DS26_DIREVA_norm,BATCH_DS27_NFBC66_norm,BATCH_DS28_NFBC86_norm,BATCH_DS3_COROGENE_Sanger_norm,BATCH_DS4_FINRISK_Corogene_norm,BATCH_DS5_FINRISK_Engage_norm,BATCH_DS6_FINRISK_FR02_Broad_norm_relift,BATCH_DS7_FINRISK_FR12_norm,BATCH_DS8_FINRISK_Finpcga_norm,BATCH_DS9_FINRISK_Mrpred_norm"
 
-############################################################## tarvitaanko???????????
+############################################################## 
 
 # exclude BMI, PC1:10, SEX_IMPUTED,AGE_AT_DEATH_OR_END_OF_FOLLOWUP
 
@@ -170,31 +169,30 @@ summary(blooddonorsincovariates)
 
 # check that the remaining regionofbirthname covariates have at least 5 blooddonors in them
 blooddonorsincovariates <- blooddonorsincovariates[,-c(38:65)]
-table(blooddonorsincovariates$regionofbirthnameAbroad) # n=729
-table(blooddonorsincovariates$regionofbirthnameAland) # n=175
-table(blooddonorsincovariates$regionofbirthnameCentralFinland) # n=2871
-table(blooddonorsincovariates$regionofbirthnameCentralOstrobothnia) # n=782
-table(blooddonorsincovariates$regionofbirthnameEtelaSavo) # n=1785
-table(blooddonorsincovariates$regionofbirthnameKainuu) # n= 958
-table(blooddonorsincovariates$regionofbirthnameKantaHame) # n=1719
-table(blooddonorsincovariates$regionofbirthnameKymenlaakso) # n=1699
-table(blooddonorsincovariates$regionofbirthnameLapland) # n=1408
-table(blooddonorsincovariates$regionofbirthnameNorthKarelia) # n=1531
-table(blooddonorsincovariates$regionofbirthnameNorthOstrobothnia) # n=3554
-table(blooddonorsincovariates$regionofbirthnameOstrobothnia) # n=1266
-table(blooddonorsincovariates$regionofbirthnamePaijatHame) # n=2570
-table(blooddonorsincovariates$regionofbirthnamePirkanmaa) # n=4344
-table(blooddonorsincovariates$regionofbirthnamePohjoisSavo) # n=2986
-table(blooddonorsincovariates$regionofbirthnameRegion_ceded_to_Soviet) # n=0
-table(blooddonorsincovariates$regionofbirthnameSatakunta) # n=3075
-table(blooddonorsincovariates$regionofbirthnameSouthKarelia) # n=1297
-table(blooddonorsincovariates$regionofbirthnameSouthOstrobothnia) # n=2479
-table(blooddonorsincovariates$regionofbirthnameUusimaa) # n=11251
-table(blooddonorsincovariates$regionofbirthnameVarsinaisSuomi) # n=7209
-table(blooddonorsincovariates$IS_FINNGEN2_CHIP) # n=33155
+table(blooddonorsincovariates$regionofbirthnameAbroad) 
+table(blooddonorsincovariates$regionofbirthnameAland) 
+table(blooddonorsincovariates$regionofbirthnameCentralFinland)
+table(blooddonorsincovariates$regionofbirthnameCentralOstrobothnia) 
+table(blooddonorsincovariates$regionofbirthnameEtelaSavo) 
+table(blooddonorsincovariates$regionofbirthnameKainuu) 
+table(blooddonorsincovariates$regionofbirthnameKantaHame) 
+table(blooddonorsincovariates$regionofbirthnameKymenlaakso) 
+table(blooddonorsincovariates$regionofbirthnameLapland) 
+table(blooddonorsincovariates$regionofbirthnameNorthKarelia) 
+table(blooddonorsincovariates$regionofbirthnameNorthOstrobothnia)
+table(blooddonorsincovariates$regionofbirthnameOstrobothnia)
+table(blooddonorsincovariates$regionofbirthnamePaijatHame) 
+table(blooddonorsincovariates$regionofbirthnamePirkanmaa) 
+table(blooddonorsincovariates$regionofbirthnamePohjoisSavo) 
+table(blooddonorsincovariates$regionofbirthnameRegion_ceded_to_Soviet) 
+table(blooddonorsincovariates$regionofbirthnameSatakunta) 
+table(blooddonorsincovariates$regionofbirthnameSouthKarelia) 
+table(blooddonorsincovariates$regionofbirthnameSouthOstrobothnia) 
+table(blooddonorsincovariates$regionofbirthnameUusimaa) 
+table(blooddonorsincovariates$regionofbirthnameVarsinaisSuomi) 
+table(blooddonorsincovariates$IS_FINNGEN2_CHIP) 
 ```
 
-# erase those individuals that are in BATCHes or have regionofbirthnamecedetoSoviet from the pheno_cov
 ```{r}
 
 # erase individuals that belong to any BATCH
@@ -225,17 +223,6 @@ pheno_cov_noBATCH <- filter(pheno_cov, BATCH_DS1_BOTNIA_Dgi_norm=="0" & BATCH_DS
                               BATCH_DS7_FINRISK_FR12_norm=="0" &
                               BATCH_DS8_FINRISK_Finpcga_norm=="0" & BATCH_DS9_FINRISK_Mrpred_norm=="0")
 
-# how many blooddonors have regionofbirthnameRegion_ceded_to_Soviet?
-table(blooddonorsincovariates$regionofbirthnameRegion_ceded_to_Soviet)
-#  0 
-# 53688
-
-# how many of the FinnGen population have regionofbirthnameRegion_ceded_to_Soviet?
-table(pheno_cov_noBATCH$regionofbirthnameRegion_ceded_to_Soviet)
-# 0      1 
-# 281748   5709 
-
-
 # erase individuals that have regionofbirthnamecededtoSoviet
 pheno_cov_noBATCH <- filter(pheno_cov_noBATCH, regionofbirthnameRegion_ceded_to_Soviet =="0")
 
@@ -243,21 +230,12 @@ pheno_cov_noBATCH <- filter(pheno_cov_noBATCH, regionofbirthnameRegion_ceded_to_
 pheno_cov_noBATCH <- pheno_cov_noBATCH %>%
   select(-c(regionofbirthnameRegion_ceded_to_Soviet,BATCH_DS1_BOTNIA_Dgi_norm,BATCH_DS10_FINRISK_Palotie_norm,BATCH_DS11_FINRISK_PredictCVD_COROGENE_Tarto_norm,BATCH_DS12_FINRISK_Summit_norm,BATCH_DS13_FINRISK_Bf_norm,BATCH_DS14_GENERISK_norm,BATCH_DS15_H2000_Broad_norm,BATCH_DS16_H2000_Fimm_norm,BATCH_DS17_H2000_Genmets_norm_relift,BATCH_DS18_MIGRAINE_1_norm_relift,BATCH_DS19_MIGRAINE_2_norm,BATCH_DS2_BOTNIA_T2dgo_norm,BATCH_DS20_SUPER_1_norm_relift,BATCH_DS21_SUPER_2_norm_relift,BATCH_DS22_TWINS_1_norm,BATCH_DS23_TWINS_2_norm_nosymmetric,BATCH_DS24_SUPER_3_norm,BATCH_DS25_BOTNIA_Regeneron_norm,BATCH_DS26_DIREVA_norm,BATCH_DS27_NFBC66_norm,BATCH_DS28_NFBC86_norm,BATCH_DS3_COROGENE_Sanger_norm,BATCH_DS4_FINRISK_Corogene_norm,BATCH_DS5_FINRISK_Engage_norm,BATCH_DS6_FINRISK_FR02_Broad_norm_relift,BATCH_DS7_FINRISK_FR12_norm,BATCH_DS8_FINRISK_Finpcga_norm,BATCH_DS9_FINRISK_Mrpred_norm))
 
-summary(pheno_cov_noBATCH)
-table(pheno_cov_noBATCH$BloodDonor)
-# 0      1 
-# 228060  53688
-
-# write pheno_cov_noBATCH
-write_tsv(pheno_cov_noBATCH, "~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_basic_noBATCH_R12.tsv.gz")
 
 ##### ##### #####
 # other files for regenie
 
 # create a phenolist file:
 phenolist <- tibble(pheno="BloodDonor")
-#write_tsv(phenolist, "~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/phenolist.tsv", col_names = FALSE)
-
 
 
 # covariates file was edited in R as follows:
@@ -277,37 +255,13 @@ paste(covariates, collapse = ",")
 # copy paste to .json file
 ```
 
-
-# copy files into a VPU shared bucket in Sandbox red
-```{r}
-
-# phenolist file
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/phenolist.tsv gs://fg-production-sandbox-5-red/clancjo/GWAS/"
-system(cmd)
-
-
-# pheno_cov file
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_basic_noBATCH_R12.tsv.gz gs://fg-production-sandbox-5-red/clancjo/GWAS/"
-system(cmd)
-
-```
-
-
 # run GWAS (additive)
 ```{r}
 
 # additive model
 cmd <- "finngen-cli rw -w /finngen/library-green/scripts/regenie/regenie.wdl -i ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/regenie_bd_vs_FG_basic_additive_noBATCH_R12.json -d /finngen/library-green/scripts/regenie/regenie_sub_wdl.zip"
 system(cmd)
-
-# workflow ID regenie_bd_vs_FG_basic_additive_R12               33e6bfd6-b3ff-412a-a515-6db7e937ff30
-
-# workflow ID regenie_bd_vs_FG_basic_additive_noBATCH_R12.json 	c4a646e1-5a22-4e2a-b1a0-2287298428e7 with BMI as a covariate
-
-# workflow ID regenie_bd_vs_FG_basic_additive_noBATCH_R12.json
-# 6cc9b0aa-9212-4ab7-a05a-61e46600be21 no BMI as a covariate
-                                                            
-                                                               
+                                                                                                                     
 ```
 
 
@@ -322,22 +276,12 @@ colnames(chr)[1] <- "path"
 chr6 <- chr %>%
   filter(str_detect(path, "R12_6"))
 
-# save to data
-R12_chr6 <- write.table(chr6, "~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/R12_chr6.txt", col.names = F, row.names = F, quote = F)
-
-
-# copy to red
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/R12_chr6.txt gs://fg-production-sandbox-5-red/clancjo/GWAS/"
-system(cmd)
-
-# change the right path to .json file (row 21 in .json file)
-
 ```
 
 # edit covariate file for additive chr6 GWAS with T1D as a covariate
 ```{r}
 # read in covariate data from FinnGen red library
-covars <- fread('/finngen/library-red/finngen_R12/analysis_covariates/R12_COV_PHENO_V2.FID.txt.gz', data.table=F) # n=500348
+covars <- fread('/finngen/library-red/finngen_R12/analysis_covariates/R12_COV_PHENO_V2.FID.txt.gz', data.table=F) 
 
 pheno_cov <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_basic_noBATCH_R12.tsv.gz")
 
@@ -348,15 +292,9 @@ T1D <- covars %>%
 # combine with pheno_cov
 pheno_cov_T1D <- inner_join(pheno_cov, T1D, by ="IID")
 
-write_tsv(pheno_cov_T1D, "~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_basic_noBATCH_T1D_R12.tsv.gz")
-
 covariates <- setdiff(colnames(pheno_cov_T1D), c("FID", "IID", "BloodDonor"))
 paste(covariates, collapse = ",")
 
-# copy to red
-# pheno_cov file
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_basic_noBATCH_T1D_R12.tsv.gz gs://fg-production-sandbox-5-red/clancjo/GWAS/"
-system(cmd)
 
 ```
 
@@ -366,29 +304,11 @@ system(cmd)
 # additive model
 cmd <- "finngen-cli rw -w /finngen/library-green/scripts/regenie/regenie.wdl -i ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/regenie_bd_vs_FG_basic_additive_noBATCH_T1D_R12.json -d /finngen/library-green/scripts/regenie/regenie_sub_wdl.zip"
 system(cmd)
-
-# workflow ID 1d36384f-32f9-4213-8423-f4c00f6b550c
-              
-```
-
-# copy columns IID and pheno_cov for Jarmo to red for diagnoses table
-```{r}
-
-pheno_cov <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_basic_noBATCH_R12.tsv.gz")
-
-BD_GWAS_cases_controls <- pheno_cov %>%
-  select("IID", "BloodDonor")
-
-write_tsv(BD_GWAS_cases_controls, "~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/BD_GWAS_cases_controls.tsv")
-
-# copy to red
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/BD_GWAS_cases_controls.tsv gs://fg-production-sandbox-5-red/clancjo/GWAS/"
-system(cmd)
-
-
+            
 ```
 
 
+```
 
 #### CHR1 GWAS, height as endpoint####################################
 
@@ -407,16 +327,6 @@ chr1 <- chr %>%
   filter(str_detect(path, "R12_1.")) # this includes also chunks like 10.1 etc, hence take only rows 1-39 as these have chr1 chunks
 chr1 <- chr1[1:39,]
 
-# save to data
-write.table(chr1, "~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/R12_chr1.txt", col.names = F, row.names = F, quote = F)
-
-
-# copy to red
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/R12_chr1.txt gs://fg-production-sandbox-5-red/clancjo/GWAS/"
-system(cmd)
-
-# change the right path to .json file (row 21 in .json file)
-
 ```
 
 
@@ -426,11 +336,6 @@ system(cmd)
 phenolist <- tibble(pheno="HEIGHT")
 write_tsv(phenolist, "~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/phenolist_height.tsv", col_names = FALSE)
 
-# copy to red
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/phenolist_height.tsv gs://fg-production-sandbox-5-red/clancjo/GWAS/"
-system(cmd)
-
-# change the right path to .json file (row 5 in .json file)
 ```
 
 
@@ -440,36 +345,25 @@ system(cmd)
 covars <- fread('/finngen/library-red/finngen_R12/analysis_covariates/R12_COV_PHENO_V2.FID.txt.gz', data.table=F)
 
 covars <- dplyr::select(covars, c(FID,IID,cohort,HEIGHT,SEX_IMPUTED,AGE_AT_DEATH_OR_END_OF_FOLLOWUP,PC1,PC2,PC3,PC4,PC5,PC6,PC7,PC8,PC9,PC10,IS_FINNGEN2_CHIP,BATCH_DS1_BOTNIA_Dgi_norm,BATCH_DS10_FINRISK_Palotie_norm,BATCH_DS11_FINRISK_PredictCVD_COROGENE_Tarto_norm,BATCH_DS12_FINRISK_Summit_norm,BATCH_DS13_FINRISK_Bf_norm,BATCH_DS14_GENERISK_norm,BATCH_DS15_H2000_Broad_norm,BATCH_DS16_H2000_Fimm_norm,BATCH_DS17_H2000_Genmets_norm_relift,BATCH_DS18_MIGRAINE_1_norm_relift,BATCH_DS19_MIGRAINE_2_norm,BATCH_DS2_BOTNIA_T2dgo_norm,BATCH_DS20_SUPER_1_norm_relift,BATCH_DS21_SUPER_2_norm_relift,BATCH_DS22_TWINS_1_norm,BATCH_DS23_TWINS_2_norm_nosymmetric,BATCH_DS24_SUPER_3_norm,BATCH_DS25_BOTNIA_Regeneron_norm,BATCH_DS26_DIREVA_norm,BATCH_DS27_NFBC66_norm,BATCH_DS28_NFBC86_norm,BATCH_DS3_COROGENE_Sanger_norm,BATCH_DS4_FINRISK_Corogene_norm,BATCH_DS5_FINRISK_Engage_norm,BATCH_DS6_FINRISK_FR02_Broad_norm_relift,BATCH_DS7_FINRISK_FR12_norm,BATCH_DS8_FINRISK_Finpcga_norm,BATCH_DS9_FINRISK_Mrpred_norm))
-# same covariates as used in FG in R12 except height and cohort added
-# FG covariates based on consultation in Slack 6.2.2024
 
 
 # erase those individuals with NA values
 covars <- covars %>% na.omit
-covars %>% dim() # n=364629
+covars %>% dim() 
 
 # final PC quality filtered samples
 samples <- fread('/finngen/library-red/finngen_R12/pca_1.0/data/finngen_R12_final_samples.txt', data.table=F, header=F)
-samples %>% dim() # 500737
+samples %>% dim() 
 
 # keep only QC samples in covars
 covars <- filter(covars, IID %in% samples$V1) %>% na.omit
-covars %>% dim # n=364629
+covars %>% dim 
 
 # edit covariate data so, that in each column is one variable with value 1 or 0. In other words, change categorical covars to numeric
 pheno_cov_chr1 <- data.frame(covars[, 1:2], model.matrix( ~ .+0, data=covars %>% select(-c("FID", "IID")))) # hajauttaa kohortit (biopankit) omiksi sarakkeisiinsa (ei koske FID, IID sarakkeisiin)
 
 # write pheno_cov_chr1
 write_tsv(pheno_cov_chr1, "~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_chr1_R12.tsv.gz")
-```
-
-# copy pheno_cov_chr1_R12 file to RED
-```{r}
-
-# copy to red
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_chr1_R12.tsv.gz gs://fg-production-sandbox-5-red/clancjo/GWAS/"
-system(cmd)
-
 ```
 
 
@@ -491,8 +385,6 @@ paste(covariates, collapse = ",")
 cmd <- "finngen-cli rw -w /finngen/library-green/scripts/regenie/regenie.wdl -i ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/regenie_height_chr1_R12.json -d /finngen/library-green/scripts/regenie/regenie_sub_wdl.zip"
 system(cmd)
 
-# workflow id 9c82338d-395a-44d2-9cef-c79017b17620 with cohort as a covariate 
-# workflow id eb059cb3-89de-4773-8c1f-572b14da8d2b, cohort NOT as covariate
 ```
 
 ########################## CHR9 VTE #####################################
@@ -523,34 +415,19 @@ system(cmd)
 ```{r}
 
 # read in covariate data from FinnGen red library
-covars <- fread('/finngen/library-red/finngen_R12/analysis_covariates/R12_COV_PHENO_V2.FID.txt.gz', data.table=F) # n=500348
+covars <- fread('/finngen/library-red/finngen_R12/analysis_covariates/R12_COV_PHENO_V2.FID.txt.gz', data.table=F) 
 
 # edit chr1 pheno_cov file
 pheno_cov <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_chr1_R12.tsv.gz")
-# 364629
 
 # filter those with VTE diagnosis (venous thromboembolismin; I9_VTE)
 VTE <- covars %>%
   select("IID", "I9_VTE")
 
-table(VTE$I9_VTE)
-#  0      1 
-# 474015  26333 
-
 # combine with pheno_cov
 pheno_cov_VTE <- inner_join(pheno_cov, VTE, by ="IID")
-# 0      1 
-# 344672  19957
-
-write_tsv(pheno_cov_VTE, "~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_VTE.tsv.gz")
-
-# copy to red
-# pheno_cov file
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_VTE.tsv.gz gs://fg-production-sandbox-5-red/clancjo/GWAS/"
-system(cmd)
 
 ```
-
 
 # phenolist for VTE
 ```{r}
@@ -558,13 +435,7 @@ system(cmd)
 phenolist <- tibble(pheno="I9_VTE")
 write_tsv(phenolist, "~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/phenolist_VTE.tsv", col_names = FALSE)
 
-# copy to red
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/phenolist_VTE.tsv gs://fg-production-sandbox-5-red/clancjo/GWAS/"
-system(cmd)
-
-# change the right path to .json file (row 5 in .json file)
 ```
-
 
 # covariates to .json file
 ```{r}
@@ -574,7 +445,6 @@ paste(covariates, collapse = ",")
 # erase cohorts
 "SEX_IMPUTED,AGE_AT_DEATH_OR_END_OF_FOLLOWUP,PC1,PC2,PC3,PC4,PC5,PC6,PC7,PC8,PC9,PC10,IS_FINNGEN2_CHIP,BATCH_DS1_BOTNIA_Dgi_norm,BATCH_DS10_FINRISK_Palotie_norm,BATCH_DS11_FINRISK_PredictCVD_COROGENE_Tarto_norm,BATCH_DS12_FINRISK_Summit_norm,BATCH_DS13_FINRISK_Bf_norm,BATCH_DS14_GENERISK_norm,BATCH_DS15_H2000_Broad_norm,BATCH_DS16_H2000_Fimm_norm,BATCH_DS17_H2000_Genmets_norm_relift,BATCH_DS18_MIGRAINE_1_norm_relift,BATCH_DS19_MIGRAINE_2_norm,BATCH_DS2_BOTNIA_T2dgo_norm,BATCH_DS20_SUPER_1_norm_relift,BATCH_DS21_SUPER_2_norm_relift,BATCH_DS22_TWINS_1_norm,BATCH_DS23_TWINS_2_norm_nosymmetric,BATCH_DS24_SUPER_3_norm,BATCH_DS25_BOTNIA_Regeneron_norm,BATCH_DS26_DIREVA_norm,BATCH_DS27_NFBC66_norm,BATCH_DS28_NFBC86_norm,BATCH_DS3_COROGENE_Sanger_norm,BATCH_DS4_FINRISK_Corogene_norm,BATCH_DS5_FINRISK_Engage_norm,BATCH_DS6_FINRISK_FR02_Broad_norm_relift,BATCH_DS7_FINRISK_FR12_norm,BATCH_DS8_FINRISK_Finpcga_norm,BATCH_DS9_FINRISK_Mrpred_norm"
 
-# copy to .json file
 ```
 
 # run additive GWAS for chr9 VTE as endpoint
@@ -583,7 +453,6 @@ paste(covariates, collapse = ",")
 cmd <- "finngen-cli rw -w /finngen/library-green/scripts/regenie/regenie.wdl -i ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/regenie_VTE_chr9_R12.json -d /finngen/library-green/scripts/regenie/regenie_sub_wdl.zip"
 system(cmd)
 
-# workline ID 	3b8e37be-2961-446e-8b47-0b8bc5f0f881
 ```
 
 # blood group adjusted GWAS for chr9 VTE as end point
@@ -593,26 +462,10 @@ covars <- fread('/finngen/library-red/finngen_R12/analysis_covariates/R12_COV_PH
 
 # edit chr1 pheno_cov file that includes the blood groups
 pheno_cov <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_chr1_bg_R12.tsv.gz")
-# 364609
 
 # filter those with VTE diagnosis (venous thromboembolismin; I9_VTE)
 VTE <- covars %>%
   select("IID", "I9_VTE")
-
-table(VTE$I9_VTE)
-#  0      1 
-# 474015  26333 
-
-# combine with pheno_cov
-pheno_cov_VTE <- inner_join(pheno_cov, VTE, by ="IID")
-#  0      1 
-# 344653  19956 
-
-write_tsv(pheno_cov_VTE, "~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_VTE_bg_tsv.gz")
-
-# copy to red
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_VTE_bg_tsv.gz gs://fg-production-sandbox-5-red/clancjo/GWAS/"
-system(cmd)
 
 ```
 
@@ -631,7 +484,6 @@ paste(covariates, collapse = ",")
 cmd <- "finngen-cli rw -w /finngen/library-green/scripts/regenie/regenie.wdl -i ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/regenie_VTE_chr9_bg_R12.json -d /finngen/library-green/scripts/regenie/regenie_sub_wdl.zip"
 system(cmd)
 
-# workline ID  	0b501b93-e650-471d-842c-ffdacab24832 ABO adjusted
 ```
 
 # run blood group O adjusted additive GWAS for VTE as end point
@@ -640,7 +492,6 @@ system(cmd)
 cmd <- "finngen-cli rw -w /finngen/library-green/scripts/regenie/regenie.wdl -i ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/regenie_VTE_chr9_bg_R12.json -d /finngen/library-green/scripts/regenie/regenie_sub_wdl.zip"
 system(cmd)
 
-# workline ID d9253fff-6612-48e7-b6ed-dc7199a850cd blood group O adjusted
 ```
 
 # make beta/beta plot
@@ -712,8 +563,6 @@ p <- ggplot(VTE_combined_filtered, aes(x=-log10(pval.x), y=-log10(pval.y))) +
 p
 ```
 
-
-
 # blood group 0 adjusted gwas for chr9
 ```{r}
 # read in pheno_cov file that was used in primary GWAS
@@ -747,7 +596,6 @@ paste(covariates, collapse = ",")
 cmd <- "finngen-cli rw -w /finngen/library-green/scripts/regenie/regenie.wdl -i ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/regenie_bd_vs_FG_noBATCH_chr9_bg_R12.json -d /finngen/library-green/scripts/regenie/regenie_sub_wdl.zip"
 system(cmd)
 
-# workline ID 	07197f3b-d957-4244-9f37-55d826beb42f  blood group O adjusted
 ```
 
 # read in data for chr9
@@ -792,8 +640,6 @@ p <- ggplot(chr9_BD_filtered, aes(x=beta.x, y=beta.y)) +
 p
 ```
 
-
-
 ```{r}
 
 # plot cohort adjusted GWAS and noChort GWAS
@@ -816,7 +662,6 @@ p <- ggplot(Height_bg, aes(x=beta.x, y=beta.y)) +
   labs(x="cohort", y="no cohort", title="Height chr1")
 p
 
-# lead snp of noCohort GWAS is NOT present in bg adjusted GWAS
 ```
 
 # plot bg adjusted and noCohort GWAS with all the variants
@@ -843,7 +688,7 @@ p <- ggplot(Height_all, aes(x=pval.x, y=pval.y)) +
   labs(x="cohort adjusted", y="no cohort", title="Height chr1")
 p
 
-cor(Height_all$pval.x, Height_all$pval.y) # 0.7393423
+cor(Height_all$pval.x, Height_all$pval.y)
 ```
 
 
@@ -862,24 +707,12 @@ bg <- bg %>%
   select(-c("A1","A2","HPA1a", "HPA1b", "P1", "hrS", "hrB"))
 
 # combine blood groups to pheno_cov
-pheno_cov_bg <- inner_join(pheno_cov, bg, by="IID") #364609
+pheno_cov_bg <- inner_join(pheno_cov, bg, by="IID")
 
 # edit ABO column so, that in each column is one variable with value 1 or 0. In other words, change categorical covars to numeric
 pheno_cov_bg <- data.frame(pheno_cov_bg[, 1:2], model.matrix( ~ .+0, data=pheno_cov_bg %>% select(-c("FID", "IID"))))
 
-write_tsv(pheno_cov_bg, "~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_chr1_bg_R12.tsv.gz")
-
 ```
-
-# copy pheno_cov_bg to red
-```{r}
-
-# copy to red
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_chr1_bg_R12.tsv.gz gs://fg-production-sandbox-5-red/clancjo/GWAS/"
-system(cmd)
-
-```
-
 
 # covariates to .json file
 ```{r}
@@ -890,16 +723,6 @@ paste(covariates, collapse = ",")
 
 "SEX_IMPUTED,AGE_AT_DEATH_OR_END_OF_FOLLOWUP,PC1,PC2,PC3,PC4,PC5,PC6,PC7,PC8,PC9,PC10,IS_FINNGEN2_CHIP,BATCH_DS1_BOTNIA_Dgi_norm,BATCH_DS10_FINRISK_Palotie_norm,BATCH_DS11_FINRISK_PredictCVD_COROGENE_Tarto_norm,BATCH_DS12_FINRISK_Summit_norm,BATCH_DS13_FINRISK_Bf_norm,BATCH_DS14_GENERISK_norm,BATCH_DS15_H2000_Broad_norm,BATCH_DS16_H2000_Fimm_norm,BATCH_DS17_H2000_Genmets_norm_relift,BATCH_DS18_MIGRAINE_1_norm_relift,BATCH_DS19_MIGRAINE_2_norm,BATCH_DS2_BOTNIA_T2dgo_norm,BATCH_DS20_SUPER_1_norm_relift,BATCH_DS21_SUPER_2_norm_relift,BATCH_DS22_TWINS_1_norm,BATCH_DS23_TWINS_2_norm_nosymmetric,BATCH_DS24_SUPER_3_norm,BATCH_DS25_BOTNIA_Regeneron_norm,BATCH_DS26_DIREVA_norm,BATCH_DS27_NFBC66_norm,BATCH_DS28_NFBC86_norm,BATCH_DS3_COROGENE_Sanger_norm,BATCH_DS4_FINRISK_Corogene_norm,BATCH_DS5_FINRISK_Engage_norm,BATCH_DS6_FINRISK_FR02_Broad_norm_relift,BATCH_DS7_FINRISK_FR12_norm,BATCH_DS8_FINRISK_Finpcga_norm,BATCH_DS9_FINRISK_Mrpred_norm,ABOA,ABOAB,ABOB,ABOO,Ytb,Coa,Cob,Doa,Dob,Fya,Fyb,Lsa,K,Kpa,Ula,Jka,Jkb,LWb,Lea,Leb,Lua,M,N,S,s,C,c,D,E,e,Cw,Cx"
 
-# copy to regenie_height_chr1_R12.json file
-```
-
-# copy pheno_cov_chr1_R12 file to RED
-```{r}
-
-# copy to red
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_chr1_R12.tsv.gz gs://fg-production-sandbox-5-red/clancjo/GWAS/"
-system(cmd)
-
 ```
 
 # run additive blood group adjusted GWAS for height in chr1
@@ -907,17 +730,6 @@ system(cmd)
 # additive model
 cmd <- "finngen-cli rw -w /finngen/library-green/scripts/regenie/regenie.wdl -i ~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/regenie_height_chr1_R12.json -d /finngen/library-green/scripts/regenie/regenie_sub_wdl.zip"
 system(cmd)
-
-# workflow id 	8124ff25-94d5-4b46-983d-ef2845357af4 additive, height as endpoint, bg adjusted
-```
-
-
-
-# read in blood group adjusted summary statistic
-```{r}
-#summary_additive <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/results/regenie_bd_vs_FG_bgadjusted_additive_summary.tsv")
-#summary_recessive <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/results/regenie_bd_vs_FG_bgadjusted_recessive_summary.tsv")
-
 ```
 
 
