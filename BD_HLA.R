@@ -41,29 +41,23 @@ hlaCorCol <- function(x, hla) {
 ## -----------------------------------------------
 
 # hla allele dosages
-#hla.bgen   <- '/finngen/library-red/finngen_R12/hla_1.0/bgen/R12_HLA.bgen'
-#hla.sample <- '/finngen/library-red/finngen_R12/hla_1.0/bgen/R12_HLA.bgen.sample'
+#hla.bgen   <- '/path/HLA.bgen'
+#hla.sample <- '/path/HLA.bgen.sample'
 
 # convert to plink dosage format
 #system(paste0("plink2 --bgen ", hla.bgen, " ref-last --sample ", hla.sample, 
 #             " --sort-vars --make-pgen --out data/genotypes/R12_HLA"))
-#system(paste0("plink2 --pfile data/genotypes/R12_HLA --recode A --out data/genotypes/R12_HLA"))
+#system(paste0("plink2 --pfile data/genotypes/HLA --recode A --out data/genotypes/HLA"))
 
 # HLA dosages
-hla <- fread('~/proj/GWAS_blooddonor_vs_FinnGen/data/genotypes/R12_HLA.raw', data.table=F)[, -c(3:6)]
+hla <- fread('~/path/HLA.raw', data.table=F)[, -c(3:6)]
 colnames(hla)[-c(1:2)] <- str_split_fixed(colnames(hla)[-c(1:2)], '_', 2)[, 1]
 
 # hlaCorCol(res %>% filter(ADJ=='basic'), hla)  
 
-# filter out those individuals that are in our study
-# covariates used in GWAS
-pheno_cov_GWAS <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/data/GWAS/pheno_cov_basic_noBATCH_R12.tsv.gz")
-pheno_cov_GWAS <- pheno_cov_GWAS[,1]
-hla <- merge(hla, pheno_cov_GWAS, by="FID")
-
 # read and process HLA association results
-res <- map2(list.files('/finngen/red/', 'HLA_step2', full.names=T),
-            list.files('/finngen/red/', 'HLA_step2') %>% gsub('HLA_step2_|_BloodDonor.regenie', '', .),
+res <- map2(list.files('/path/', 'HLA_step2', full.names=T),
+            list.files('/path/', 'HLA_step2') %>% gsub('HLA_step2_|_BloodDonor.regenie', '', .),
             function(x, y) {
               out <- fread(x, data.table=F) %>% 
                 mutate(P=convert.p(LOG10P)) %>% 
@@ -162,27 +156,3 @@ p2 <- ggplot(tmp, aes(V, B, fill=K)) +
         legend.key.size=unit(3, 'pt'))
 p2 <- ggpubr::get_legend(p2) %>% ggpubr::as_ggplot()
 
-# figure
-jpeg('~/proj/GWAS_blooddonor_vs_FinnGen/results/plots/HLA_assoc_DRB3-5.jpg', width=7.5, height=6.5, units='in', res=600)
-p1 / plot_spacer() / p2 + plot_layout(heights=c(1, 0.01, 0.1))
-dev.off() 
-
-HLA_plot <- p1 / plot_spacer() / p2 + plot_layout(heights=c(1, 0.01, 0.1))
-ggsave(HLA_plot, filename = "~/proj/GWAS_blooddonor_vs_FinnGen/results/plots/HLA_assoc_DRB3-5.pdf",
-       width = 179, height = 139, dpi = 300, units = "mm")
-
-# copy figure to red
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/results/plots/HLA_assoc_DRB3-5.jpg gs://fg-production-sandbox-5-red/clancjo/"
-system(cmd)
-
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/results/plots/HLA_assoc_DRB3-5.pdf gs://fg-production-sandbox-5-red/clancjo/"
-system(cmd)
-
-# save res file
-write_tsv(res,"~/proj/GWAS_blooddonor_vs_FinnGen/results/HLA_ass_res.tsv")
-
-# copy res file to red
-cmd <- "gsutil cp ~/proj/GWAS_blooddonor_vs_FinnGen/results/HLA_ass_res.tsv gs://fg-production-sandbox-5-red/clancjo/"
-system(cmd)
-
-##################
