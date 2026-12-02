@@ -34,13 +34,13 @@ stdnorm <- function(x) {
 ## --------------------------------------------------------------------
 
 # read and format target snps
-snps <- fread2('/finngen/red/SNPsforpQTL.tsv')
+snps <- fread2('/path.tsv')
 snps <- data.frame(snps, str_split_fixed(snps$pos, '_', 4))
 snps$X1 <- gsub('chr', '', snps$X1)
 snps <- mutate(snps, across(X1:X2, as.numeric)) %>% arrange(X1, X2)
 
 # write tabix regions file
-fwrite(snps[, c('X1', 'X2', 'X2')], 'data/BD_GWAS_regions', sep='\t', col.names=F)
+fwrite(snps[, c('X1', 'X2', 'X2')], 'data/path', sep='\t', col.names=F)
 
 
 ## --------------------------------------------------------------------
@@ -48,16 +48,16 @@ fwrite(snps[, c('X1', 'X2', 'X2')], 'data/BD_GWAS_regions', sep='\t', col.names=
 ## --------------------------------------------------------------------
 
 # probe map
-olink.pmap <- fread('/finngen/library-green/omics/proteomics/release_2023_10_11/data/Olink/all_gene_info.txt',
+olink.pmap <- fread('path.txt',
                     data.table=F)
 # list olink pQTL files
-ls.olink <- list.files('/finngen/library-green/omics/proteomics/release_2023_08_08/data/Olink/pQTL', 'gz$', full.names=T)
-ls.olink.names <- list.files('/finngen/library-green/omics/proteomics/release_2023_08_08/data/Olink/pQTL', 'gz$') %>%
+ls.olink <- list.files('/path', 'gz$', full.names=T)
+ls.olink.names <- list.files('/path', 'gz$') %>%
   gsub('.txt.gz', '', .)
 
 # extract pQTL data from the SNPs to tmp/
 map(1:length(ls.olink), function(i) {
-  system(paste0("tabix -R data/BD_GWAS_regions ", ls.olink[i], " > tmp/", ls.olink.names[i], "_BD.txt"))
+  system(paste0("tabix -R path ", ls.olink[i], " > tmp/", ls.olink.names[i], ".txt"))
 }) %>% invisible()
 
 # collect results from tmp/
@@ -70,7 +70,7 @@ olink.res <- map2(ls.olink.res, ls.olink.res.gene, function(x, y) {
   out %>% return
 }) %>% do.call(rbind, .)
 olink.res$FDR_BY <- p.adjust(olink.res$P, method='BY')
-fwrite(olink.res, 'results/pQTL/Olink_BD.tsv', sep='\t')
+fwrite(olink.res, '/path.tsv', sep='\t')
 
 
 ## --------------------------------------------------------------------
@@ -78,18 +78,18 @@ fwrite(olink.res, 'results/pQTL/Olink_BD.tsv', sep='\t')
 ## --------------------------------------------------------------------
 
 # probe map from 0808
-somasc.pmap <- fread('/finngen/library-green/omics/proteomics/release_2023_08_08/data/Somascan/probe_map.tsv',
+somasc.pmap <- fread('/path',
                      data.table=F)
 
 # list somascan pQTL files
-ls.somasc <- list.files('/finngen/library-green/omics/proteomics/release_2023_10_11/data/Somascan/pQTL', 'gz$',
+ls.somasc <- list.files('/path', 'gz$',
                         full.names=T)
-ls.somasc.names <- list.files('/finngen/library-green/omics/proteomics/release_2023_10_11/data/Somascan/pQTL', 'gz$') %>%
+ls.somasc.names <- list.files('/path', 'gz$') %>%
   gsub('.txt.gz', '', .) %>% paste0('Soma_', .)
 
 # extract pQTL data from the SNPs to tmp/
 map(1:length(ls.somasc), function(i) {
-  system(paste0("tabix -R data/BD_GWAS_regions ", ls.somasc[i], " > tmp/", ls.somasc.names[i], "_BD.txt"))
+  system(paste0("tabix -R path ", ls.somasc[i], " > tmp/", ls.somasc.names[i], ".txt"))
 }) %>% invisible()
 
 # collect results from tmp/
@@ -103,7 +103,7 @@ somasc.res <- map2(ls.somasc.res, ls.somasc.res.gene, function(x, y) {
 }) %>% do.call(rbind, .)
 somasc.res <- left_join(somasc.res, somasc.pmap[, c('geneName', 'AptName')], by=c('GENE'='AptName'))
 somasc.res$FDR_BY <- p.adjust(somasc.res$P, method='BY')
-fwrite(somasc.res, 'results/pQTL/SomaScan_BD.tsv', sep='\t')
+fwrite(somasc.res, 'path.tsv', sep='\t')
 
 
 
@@ -112,20 +112,20 @@ fwrite(somasc.res, 'results/pQTL/SomaScan_BD.tsv', sep='\t')
 ## --------------------------------------------------------------------
 
 ## Kanta lab values
-k1 <- fread2('data/kanta_filtered_cleaned_geommean.txt.gz')
-k2 <- fread2('data/kanta_filtered_cleaned_trended.txt.gz')
+k1 <- fread2('path.gz')
+k2 <- fread2('path.gz')
 colnames(k2)[-1] <- paste0(colnames(k2)[-1], '_trend')
-kanta <- full_join(k1, k2, by = 'FINNGENID')
-kanta <- data.frame(FID = kanta$FINNGENID,
-                    IID = kanta$FINNGENID,
-                    kanta %>% dplyr::select(-FINNGENID))
+kanta <- full_join(k1, k2, by = 'ID')
+kanta <- data.frame(FID = kanta$ID,
+                    IID = kanta$ID,
+                    kanta %>% dplyr::select(-ID))
 rem <- which(kanta[, -c(1:2)] %>% apply(., 2, sd, na.rm = T)==0) # non-varying
 kanta[, -(rem+2)] %>% colnames
 kanta <- kanta[, -(rem+2)]
-fwrite(kanta, 'data/BD_GWAS/Kanta_cleaned.tsv', sep = '\t', na = 'NA', quote = F)
+fwrite(kanta, 'path.tsv', sep = '\t', na = 'NA', quote = F)
 
 # write a file for tacome analysis
-kanta.tacoma <- fread2('data/BD_GWAS/Kanta_cleaned.tsv') %>% 
+kanta.tacoma <- fread2('path.tsv') %>% 
   dplyr::select(c(IID, e_mchc_GeomMean, e_mcv_GeomMean,
                   b_hb_GeomMean, b_hkr_GeomMean, b_eryt_GeomMean,
                   s_ferrit_GeomMean, e_retik_GeomMean, e_rdw_GeomMean,
@@ -138,35 +138,35 @@ kanta %>% dplyr::select(contains('GeomMean')) %>% apply(., 2, function(x) x %>% 
 # quant norm the kanta values
 kanta.norm <- kanta %>% dplyr::select(contains('GeomMean')) %>% apply(., 2, stdnorm)
 kanta[, grepl('GeomMean', colnames(kanta))] <- kanta.norm
-fwrite(kanta, 'data/BD_GWAS/Kanta_cleaned_norm.tsv', sep = '\t', na = 'NA', quote = F)
+fwrite(kanta, 'path.tsv', sep = '\t', na = 'NA', quote = F)
 
 # extract lead SNP genotypes
-# snps <- fread('/finngen/red/SNPsforpQTL.tsv', data.table=F)
-system(paste0("plink2 --bfile /finngen/library-red/finngen_R12/genotype_plink_3.0/data/finngen_R12 ",
-              "--extract /finngen/red/SNPsforpQTL.tsv ",
+# snps <- fread('/path.tsv', data.table=F)
+system(paste0("plink2 --bfile /path_to_plink_SNP ",
+              "--extract /path_to_SNP.tsv ",
               "--make-bed --out data/BD_GWAS/lead_SNPs"))
 
 # plink assoc
-system(paste0("plink2 --bfile data/BD_GWAS/lead_SNPs ", 
+system(paste0("plink2 --bfile path ", 
               "--glm hide-covar --ci 0.95 --mac 500 --covar-variance-standardize ",
-              "--remove data/R12_kin.tsv ",
-              "--covar data/phenotypes/LP.covars ",
+              "--remove path_to_kinship_data.tsv ",
+              "--covar path/LP.covars ",
               "--covar-name AGE_AT_DEATH_OR_END_OF_FOLLOWUP, SEXmale, BL_YEAR, PC1,PC2,PC3,PC4,PC5,PC6,PC7,PC8,PC9,PC10 ",
-              "--pheno data/BD_GWAS/Kanta_cleaned.tsv ", 
-              "--out results/BD_GWAS/kanta/kanta_QTL"))
+              "--pheno path.tsv ", 
+              "--out path/kanta_QTL"))
 
-system(paste0("plink2 --bfile data/BD_GWAS/lead_SNPs ", 
+system(paste0("plink2 --bfile path/lead_SNPs ", 
               "--glm hide-covar --ci 0.95 --mac 500 --covar-variance-standardize ",
-              "--remove data/R12_kin.tsv ",
-              "--covar data/phenotypes/LP.covars ",
+              "--remove path_to_kinship_data.tsv ",
+              "--covar path/LP.covars ",
               "--covar-name AGE_AT_DEATH_OR_END_OF_FOLLOWUP, SEXmale, BL_YEAR, PC1,PC2,PC3,PC4,PC5,PC6,PC7,PC8,PC9,PC10 ",
-              "--pheno data/BD_GWAS/Kanta_cleaned_norm.tsv ", 
-              "--out results/BD_GWAS/kanta/kanta_norm_QTL"))
+              "--pheno path.tsv ", 
+              "--out path/kanta_norm_QTL"))
 
-res <- list.files('results/BD_GWAS/kanta/', 'kanta_norm.*glm', full.names = T, all.files = T) %>% 
+res <- list.files('path/kanta/', 'kanta_norm.*glm', full.names = T, all.files = T) %>% 
   map(function(x) {
     res <- fread(x, data.table = F)
-    gene <- gsub('results/BD_GWAS/kanta/kanta_norm_QTL.|.glm.linear', '', x) %>% 
+    gene <- gsub('path/kanta_norm_QTL.|.glm.linear', '', x) %>% 
       gsub('.', '-', ., fixed = T) 
     data.frame(res, Molecule = gene, Source = 'Lab') %>% return
   }) %>% do.call(rbind, .)
@@ -200,34 +200,34 @@ map_dfr(1:100, function(i) {
 ## --------------------------------------------------------------------
 
 # plink assoc
-system(paste0("plink2 --bfile data/BD_GWAS/lead_SNPs ", 
+system(paste0("plink2 --bfile path/lead_SNPs ", 
               "--glm hide-covar --ci 0.95 --mac 500 --covar-variance-standardize ",
-              "--remove data/R12_kin.tsv ",
-              "--covar data/phenotypes/LP.covars ",
+              "--remove path_to_kinship_data.tsv ",
+              "--covar path/LP.covars ",
               "--covar-name AGE_AT_DEATH_OR_END_OF_FOLLOWUP, SEXmale, BL_YEAR, PC1,PC2,PC3,PC4,PC5,PC6,PC7,PC8,PC9,PC10 ",
-              "--pheno data/BG_phewas/NMR_cleaned.tsv ", 
-              "--out results/BD_GWAS/NMR/NMR_QTL"))
+              "--pheno path/NMR_cleaned.tsv ", 
+              "--out path/NMR_QTL"))
 
 
 ## --------------------------------------------------------------------
 ## Somascan & Olink data
 ## --------------------------------------------------------------------
 
-system(paste0("plink2 --bfile data/BD_GWAS/lead_SNPs ", 
+system(paste0("plink2 --bfile path/lead_SNPs ", 
               "--glm hide-covar --ci 0.95 --mac 500 --covar-variance-standardize ",
-              "--remove data/R12_kin.tsv ",
-              "--covar data/phenotypes/LP.covars ",
+              "--remove path_to_kinship.tsv ",
+              "--covar path/LP.covars ",
               "--covar-name AGE_AT_DEATH_OR_END_OF_FOLLOWUP, SEXmale, BL_YEAR, PC1,PC2,PC3,PC4,PC5,PC6,PC7,PC8,PC9,PC10 ",
-              "--pheno data/BG_phewas/Soma_cleaned.tsv ", 
-              "--out results/BD_GWAS/soma/soma_QTL"))
+              "--pheno path/Soma_cleaned.tsv ", 
+              "--out path/soma_QTL"))
 
-system(paste0("plink2 --bfile data/BD_GWAS/lead_SNPs ", 
+system(paste0("plink2 --bfile path/lead_SNPs ", 
               "--glm hide-covar --ci 0.95 --mac 500 --covar-variance-standardize ",
-              "--remove data/R12_kin.tsv ",
-              "--covar data/phenotypes/LP.covars ",
+              "--remove path_to_kinship.tsv ",
+              "--covar path/LP.covars ",
               "--covar-name AGE_AT_DEATH_OR_END_OF_FOLLOWUP, SEXmale, BL_YEAR, PC1,PC2,PC3,PC4,PC5,PC6,PC7,PC8,PC9,PC10 ",
-              "--pheno data/BG_phewas/Olink_cleaned.tsv ", 
-              "--out results/BD_GWAS/olink/olink_QTL"))
+              "--pheno path/Olink_cleaned.tsv ", 
+              "--out path/olink_QTL"))
 
 
 
@@ -238,34 +238,34 @@ system(paste0("plink2 --bfile data/BD_GWAS/lead_SNPs ",
 
 res <- rbind(
   
-  list.files('results/BD_GWAS/kanta', 'kanta_norm_QTL.*.glm.linear', full.names = T, all.files = T) %>% 
+  list.files('path/kanta', 'kanta_norm_QTL.*.glm.linear', full.names = T, all.files = T) %>% 
     map(function(x) {
       res <- fread(x, data.table = F) %>% filter(ERRCODE == '.')
-      gene <- gsub('results/BD_GWAS/kanta/kanta_norm_QTL.|.glm.linear', '', x) %>% 
+      gene <- gsub('path/kanta_norm_QTL.|.glm.linear', '', x) %>% 
         gsub('.', '-', ., fixed = T) 
       data.frame(res, Molecule = gene, Source = 'Lab') %>% return
     }) %>% do.call(rbind, .),
   
-  list.files('results/BD_GWAS/NMR/', 'glm', full.names = T, all.files = T) %>% 
+  list.files('path/NMR/', 'glm', full.names = T, all.files = T) %>% 
     map(function(x) {
       res <- fread(x, data.table = F) %>% filter(ERRCODE == '.')
-      gene <- gsub('results/BD_GWAS/NMR/NMR_QTL.|.glm.linear', '', x) %>% 
+      gene <- gsub('path/NMR_QTL.|.glm.linear', '', x) %>% 
         gsub('.', '-', ., fixed = T) 
       data.frame(res, Molecule = gene, Source = 'NMR') %>% return
     }) %>% do.call(rbind, .),
   
-  list.files('results/BD_GWAS/soma/', 'glm', full.names = T, all.files = T) %>% 
+  list.files('path/soma/', 'glm', full.names = T, all.files = T) %>% 
     map(function(x) {
       res <- fread(x, data.table = F) %>% filter(ERRCODE == '.')
-      gene <- gsub('results/BD_GWAS/soma/soma_QTL.|.glm.linear', '', x) %>% 
+      gene <- gsub('path/soma_QTL.|.glm.linear', '', x) %>% 
         gsub('.', '-', ., fixed = T) 
       data.frame(res, Molecule = gene, Source = 'SomaScan') %>% return
     }) %>% do.call(rbind, .),
   
-  list.files('results/BD_GWAS/olink/', 'glm', full.names = T, all.files = T) %>% 
+  list.files('path/olink/', 'glm', full.names = T, all.files = T) %>% 
     map(function(x) {
       res <- fread(x, data.table = F) %>% filter(ERRCODE == '.')
-      gene <- gsub('results/BD_GWAS/olink/olink_QTL.|.glm.linear', '', x) %>% 
+      gene <- gsub('path/olink_QTL.|.glm.linear', '', x) %>% 
         gsub('.', '-', ., fixed = T) 
       data.frame(res, Molecule = gene, Source = 'Olink') %>% return
     }) %>% do.call(rbind, .)
@@ -280,28 +280,19 @@ res$FDR_BY <- p.adjust(res$P, method = 'BY')
 colnames(res)[1] <- 'CHR'
 
 # write collected QTL results
-fwrite(res, 'results/BD_GWAS/BD_GWAS_SNPs_QTL_2.tsv', sep = '\t')
-
-# check
-res <- fread2('results/BD_GWAS/BD_GWAS_SNPs_QTL_2.tsv')
-res %>% filter(FDR_BY < 0.05, Molecule=='b_hb_GeomMean', BETA>0)
-res %>% filter(FDR_BY < 0.05, ID == 'chr6_26071867_A_C')
-res %>% filter(FDR_BY < 0.05, Source == 'Olink')
-res %>% filter(FDR_BY < 0.05, Source == 'SomaScan')
-res %>% filter(FDR_BY < 0.05, Source == 'Lab')
-
+fwrite(res, 'path/filename.tsv', sep = '\t')
 
 ## --------------------------------------------------------------------
 ## Plot QTL results
 ## --------------------------------------------------------------------
 
 # read BD GWAS lead variant results
-gwas <- read_xlsx('data/BD_GWAS/Kopio_Tulokset - Blood donor GWAS results.xlsx', sheet = 5, skip = 1)
+gwas <- read_xlsx('path_to_results', sheet = x, skip = 1)
 gwas[, c('rsid', 'in_bd')] %>% head
 # pQTL data
-qtl <- fread2('results/BD_GWAS/BD_GWAS_SNPs_QTL_2.tsv')
-qtl$Molecule <- gsub('results/BD_GWAS/soma//soma_QTL-|results/BD_GWAS/olink//olink_QTL-', '', qtl$Molecule)
-# AHSP: less A in BDs, A upregulates AHSP which stabilizes alphaHb
+qtl <- fread2('path_to_results.tsv')
+qtl$Molecule <- gsub('path//soma_QTL-|path//olink_QTL-', '', qtl$Molecule)
+
 qtl %>% filter(FDR_BY<0.05, Molecule == 'AHSP')
 # change QTL direction according to ALT allele
 qtl$BETA[qtl$A1 != qtl$ALT] <- qtl$BETA[qtl$A1 != qtl$ALT]*(-1)
@@ -314,13 +305,13 @@ qtl$A1new[qtl$in_bd=='less'] <- qtl$REF[qtl$in_bd=='less']
 filter(qtl, FDR_BY<0.05, Source %in% c('Olink', 'SomaScan'))$Molecule %>% unique %>% length
 filter(qtl, FDR_BY<0.05, Source %in% c('Olink', 'SomaScan'))$ID %>% unique %>% length
 # STRING GO/pathway data
-# pth.all <- readxl::read_xlsx('data/BD_GWAS/Supplementary3_pQTL.xlsx', sheet = 2)
-# pth.abo <- readxl::read_xlsx('data/BD_GWAS/Supplementary3_pQTL.xlsx', sheet = 3)
-pth.all <- readxl::read_xlsx('data/BD_GWAS/Supplementary_File3.xlsx', sheet = 2)
-pth.abo <- readxl::read_xlsx('data/BD_GWAS/Supplementary_File3.xlsx', sheet = 3)
+# pth.all <- readxl::read_xlsx('path_pQTL.xlsx', sheet = x)
+# pth.abo <- readxl::read_xlsx('path_pQTL.xlsx', sheet = y)
+pth.all <- readxl::read_xlsx('path/Supplementary_File3.xlsx', sheet = x)
+pth.abo <- readxl::read_xlsx('path/Supplementary_File3.xlsx', sheet = y)
 
 # variant info
-tbl2 <- readxl::read_xlsx('data/BD_GWAS/Table2.xlsx', skip = 1)[, 1:2]
+tbl2 <- readxl::read_xlsx('path.xlsx', skip = 1)[, 1:2]
 
 # keep olink, somascan
 tmp <- filter(qtl, FDR_BY<0.05) %>% dplyr::select(c(ID, ALT, A1new, BETA, Molecule, Source))
@@ -443,10 +434,6 @@ pth.p <- pth.all.p + pth.abo.p1 + pth.abo.p2 + plot_layout(widths = c(1, 0.41, 0
 pth.p  
 
 
-jpeg('results/BD_GWAS/pQTL_v5.jpg', width=7.8, height=6.4, units='in', res=1000)
-pth.p
-dev.off()
-
 # plot all proteins
 pp2 <- tmp %>% ggplot(aes(rsID, Molecule, fill=beta, color = Direction)) + 
   geom_tile() +
@@ -467,12 +454,6 @@ pp2 <- tmp %>% ggplot(aes(rsID, Molecule, fill=beta, color = Direction)) +
 
 pp2
 
-
-jpeg('results/BD_GWAS/pQTL_all_v2.jpg', width=9, height=9, units='in', res=1000)
-pp2
-dev.off()
-
-
 ## --------------------------------------------------------------------
 ## Kanta lab val mediation
 ## --------------------------------------------------------------------
@@ -485,46 +466,18 @@ library(robustbase)
 # SNP + expression association with pheno
 
 # lead SNP dosages
-system("plink2 --bfile data/BD_GWAS/lead_SNPs --recode A --out data/BD_GWAS/lead_SNPs")
-dos <- fread2('data/BD_GWAS/lead_SNPs.raw')[, -c(1, 3:6)]
+system("plink2 --bfile path/lead_SNPs --recode A --out path/lead_SNPs")
+dos <- fread2('path/lead_SNPs.raw')[, -c(1, 3:6)]
 
 # data
-kanta <- fread2('data/BD_GWAS/Kanta_cleaned_norm.tsv')
-bd <- fread2('/finngen/red/clancjo/GWAS/BD_GWAS_cases_controls.tsv')
-kin <- fread2('data/R12_kin.tsv')
-covar <- fread2('data/phenotypes/LP.covars') %>% 
+kanta <- fread2('path/Kanta_cleaned_norm.tsv')
+bd <- fread2('/path/cases_controls.tsv')
+kin <- fread2('path_to_kinship.tsv')
+covar <- fread2('path/LP.covars') %>% 
   dplyr::select(c(IID, AGE_AT_DEATH_OR_END_OF_FOLLOWUP, SEXmale, BL_YEAR, 
                   PC1,PC2,PC3,PC4,PC5,PC6,PC7,PC8,PC9,PC10))
 dat <- inner_join(bd, covar)
-qtl <- fread2('results/BD_GWAS/BD_GWAS_SNPs_QTL_2.tsv')
-
-# # plot ferritin QTL
-# knt <- fread2('data/BD_GWAS/Kanta_cleaned.tsv')
-# filter(qtl, Molecule == "p_ferrit_GeomMean", FDR_BY<0.05)
-# 
-# pfer <- inner_join(knt %>% dplyr::select(c(IID, p_ferrit_GeomMean)) %>% na.omit,
-#                    dos %>% dplyr::select(c(IID, chr17_58358769_C_T_C)))
-# pfer <- inner_join(pfer, covar)
-# pfer <- filter(pfer, !(IID %in% kin$IID))
-# pfer$normfer <- pfer$p_ferrit_GeomMean %>% stdnorm
-# pfer$logfer <- log(pfer$p_ferrit_GeomMean)
-# boxplot(p_ferrit_GeomMean ~ chr17_58358769_C_T_C, data = pfer)
-# boxplot(logfer ~ chr17_58358769_C_T_C, data = pfer)
-# boxplot(normfer ~ chr17_58358769_C_T_C, data = pfer)
-# filter(pfer, chr17_58358769_C_T_C==2)$p_ferrit_GeomMean %>% median()
-# filter(pfer, chr17_58358769_C_T_C==1)$p_ferrit_GeomMean %>% median() # 67.76505-39 = 28.75
-# filter(pfer, chr17_58358769_C_T_C==0)$p_ferrit_GeomMean %>% median() # 11
-# filter(pfer, chr17_58358769_C_T_C==2)$logfer %>% median() # exp(4.216)-exp(3.6635) = 29; 4.216-3.6635 = 0.5525
-# filter(pfer, chr17_58358769_C_T_C==1)$logfer %>% median() #
-# filter(pfer, chr17_58358769_C_T_C==0)$logfer %>% median() # 11
-# 
-# glm(p_ferrit_GeomMean ~ ., data = pfer %>% dplyr::select(-c(IID, normfer, logfer)), 
-#     family = 'gaussian') %>% summary # beta=41.5
-# glm(logfer ~ ., data = pfer %>% dplyr::select(-c(IID, normfer, p_ferrit_GeomMean)), 
-#     family = 'gaussian') %>% summary # beta=0.464; exp(4.216)-exp(4.216-0.4642) = 25.16
-# # exp(3.663562)-exp(3.663562-0.4642) = 14.48
-# glmrob(p_ferrit_GeomMean ~ ., data = pfer %>% dplyr::select(-c(IID, normfer, logfer)), 
-#     family = 'gaussian') %>% summary # beta=37.54
+qtl <- fread2('path/SNPs_QTL.tsv')
 
 # mediation analysis
 res <- map(3:133, function(i) {
@@ -556,7 +509,6 @@ res <- map(3:133, function(i) {
 
 # include QTL allele and direction
 res <- map(res$Molecule %>% unique, function(x) {
-  # x <- 'ab_hb_met_GeomMean'
   tmp <- filter(res, Molecule == x)
   tmp.qtl <- filter(qtl, 
          grepl(tmp$Variable[2] %>% strsplit('') %>% 
@@ -569,17 +521,6 @@ res <- map(res$Molecule %>% unique, function(x) {
              QTL_BETA = tmp.qtl$BETA) %>% return()
 }) %>% do.call(rbind, .)
 
-# write results
-fwrite(res, 'results/BD_GWAS/BD_GWAS_kanta_norm_mediation_scaled.tsv', sep = '\t')
-
-# check
-res <- fread2('results/BD_GWAS/BD_GWAS_kanta_norm_mediation_scaled.tsv')
-res %>% group_by(Molecule) %>% summarise(M=mean(P)) %>% arrange(M) %>% data.frame
-res %>% filter(Molecule == 'b_hba1c_GeomMean')
-res %>% filter(Variable == 'chr6_32636375_A_G_A')
-res %>% filter(Variable == 'chr17_58358769_C_T_C')
-
-res %>% filter(Molecule == 'b_trom_GeomMean')
 
 qtl %>% filter(ID == 'chr7_101559560_G_A', FDR_BY < 1)
 qtl %>% filter(grepl('chr1_25235176_G_A',  ID), FDR_BY < 0.05)
@@ -590,9 +531,9 @@ qtl %>% filter(grepl('chr11_5226799_',  ID), FDR_BY < 0.05)
 
 # proportion mediated
 # total effect = medGeno + QTLgeno*medExp
-res <- fread2('results/BD_GWAS/BD_GWAS_kanta_norm_mediation_scaled.tsv')
-qtl <- fread2('results/BD_GWAS/BD_GWAS_SNPs_QTL_2.tsv')
-dos <- fread2('data/BD_GWAS/lead_SNPs.raw')[, -c(1, 3:6)]
+res <- fread2('path/kanta_norm_mediation_scaled.tsv')
+qtl <- fread2('path/SNPs_QTL_2.tsv')
+dos <- fread2('path/lead_SNPs.raw')[, -c(1, 3:6)]
 
 # compute ALT allele to variant
 res <- map_dfr(unique(res$Molecule), function(m) {
@@ -628,36 +569,32 @@ res <- res$Molecule %>% unique %>% map(function(x) {
 }) %>% do.call(rbind, .)
 res$FDR_BY_Sobel <- p.adjust(res$SobelP, method = 'BY')
 res$FDR_BY <- p.adjust(res$P, method = 'BY')
-kanta.desc <- fread2('data/BD_GWAS/Kanta_MeasurementName.tsv')
+kanta.desc <- fread2('path/Kanta_MeasurementName.tsv')
 kanta.desc$Measurement <- paste0(kanta.desc$Measurement, '_GeomMean')
 res <- left_join(res, kanta.desc, by = c('Molecule'='Measurement'))
-fwrite(res, 'results/BD_GWAS/BD_GWAS_kanta_norm_mediation_scaled_annot.tsv', sep = '\t')
+fwrite(res, 'path.tsv', sep = '\t')
 res$P[res$P==0] <- 1e-300
 
 #
-res <- fread2('results/BD_GWAS/BD_GWAS_kanta_norm_mediation_scaled_annot.tsv')
+res <- fread2('path.tsv')
 res$P[res$P==0] <- 1e-300
 res.tbl <- res %>% filter(FDR_BY < 0.05, FDR_BY_Sobel <0.05) %>% .$Molecule %>% table
 names(res.tbl)[res.tbl==2] %>% unique %>% length
 res %>% filter(FDR_BY < 0.05, FDR_BY_Sobel <0.05, Molecule %in% names(res.tbl)[res.tbl==2],
                grepl('^chr', Variable)) %>% .$Variable %>% unique %>% length()
 
-
-# res %>% filter(!grepl('GeomMean', Variable)) %>% filter(FDR_BY < 0.05, FDR_BY_Sobel <0.05) %>% 
-#   .$Variable %>% unique %>% length()
-
 # get value names to add unit to the mediation file
 med.units <- data.frame(Variable = res$Variable[grepl( 'GeomMean' ,res$Variable)] %>% unique())
 med.units$kantaname <- gsub('_GeomMean' ,'', med.units$Variable) %>% gsub('_', '-', .)
 # fwrite(med.units, 'data/phenotypes/kanta_units.tsv', sep = '\t')
 # units filled in manually
-med.units <- fread('data/phenotypes/kanta_units.tsv', fill = T, data.table = F, header = T)[, 1:3]
+med.units <- fread('path/kanta_units.tsv', fill = T, data.table = F, header = T)[, 1:3]
 
 # join with mediation results data
 res <- left_join(res, med.units[, c(1,3)])
 
 # estimate QTL in original units
-knt <- fread2('data/BD_GWAS/Kanta_cleaned.tsv') # kanta in original units
+knt <- fread2('path/Kanta_cleaned.tsv') # kanta in original units
 res <- res$Molecule %>% unique %>% map_dfr(., function(x) {
   # x <- 'ab_hb_met_GeomMean'
   tmp <- res %>% filter(Molecule == x)
@@ -671,20 +608,14 @@ res <- res$Molecule %>% unique %>% map_dfr(., function(x) {
   tmp %>% return()
 })
 
-# write out
-fwrite(res, 'results/BD_GWAS/BD_GWAS_kanta_norm_mediation_scaled_annot.tsv', sep = '\t')
 
 # make plot
 # data; count significant variants and molecules
-res <- fread2('results/BD_GWAS/BD_GWAS_kanta_norm_mediation_scaled_annot.tsv')
 res$P[res$P==0] <- 1e-300
 res.tbl <- res %>% filter(FDR_BY < 0.05, FDR_BY_Sobel < 0.05) %>% .$Molecule %>% table
 names(res.tbl)[res.tbl==2] %>% unique %>% length
 res %>% filter(FDR_BY < 0.05, FDR_BY_Sobel <0.05, Molecule %in% names(res.tbl)[res.tbl==2],
                grepl('^chr', Variable)) %>% .$Variable %>% unique %>% length()
-
-fwrite(res, 'results/BD_GWAS/BD_GWAS_kanta_norm_mediation_scaled_annot_v2.tsv',
-       sep = '\t', quote = F)
 
 # determine isgnificance
 res <- res$Molecule %>% unique %>% map_dfr(function(x) {
@@ -697,13 +628,6 @@ res <- res$Molecule %>% unique %>% map_dfr(function(x) {
 }) %>% data.frame
 
 res %>% filter(Signif == 'Significant') %>% .$Molecule %>% unique
-
-# res$Signif <- rep('Not significant', nrow(res))
-# res$Signif[
-#   res$FDR_BY < 0.05 & res$FDR_BY_Sobel < 0.05 & (res$Molecule %in% names(res.tbl)[res.tbl==2])
-#   ] <- 'Significant'
-
-# res <- res %>% filter(Molecule %in% names(res.tbl)[res.tbl==2])
 
 # palette
 my.pal <- c('Iron' = '#EE0000B2',
@@ -761,9 +685,6 @@ p.med.pval <- res %>% filter(Variable == Molecule) %>%
         axis.ticks = element_line(color = 'black'),
         legend.position = 'none')
 
-# panel for forest-bar plot
-# tmp <- res[seq(1, nrow(res), by = 2), ] %>% filter(Molecule != 'b_tromb_GeomMean') %>%
-#   filter(FDR_BY<0.05, FDR_BY_Sobel<0.05) %>% arrange(Estimate)
 tmp <- res %>% filter(Signif == 'Significant', Variable == Molecule) %>% arrange(Estimate)
 tmp$OR <- exp(tmp$Estimate)
 tmp$OR_Upper <- exp(tmp$Estimate + tmp$Std..Error*1.96)
@@ -819,7 +740,7 @@ p.kanta.forest.legend
 library(gt)
 library(patchwork)
 
-mvmr.kanta <- fread2('results/BD_GWAS/MVMR_Kanta_results.tsv') %>% 
+mvmr.kanta <- fread2('path_to_results.tsv') %>% 
   arrange(beta) %>% 
   mutate(newname = paste0(Group, ' | ', Name)) %>% 
   mutate(newname = factor(newname, levels = newname)) %>% 
@@ -873,14 +794,7 @@ p1 <- ggplot(mvmr.kanta, aes(Fstat, newname, fill = Group)) +
         legend.position = 'none')
 
 
-# jpeg('results/BD_GWAS/mediation_v3.jpg', width=7.8, height=9.3, units='in', res=1000)
-# (p.kanta.forest + p.kanta.forest.legend + plot_layout(widths = c(1, .3))) /
-#   (p.med.pval + p.med.pval.legend + plot_layout(widths = c(1, .3))) + 
-#   plot_layout(heights = c(0.48, 1)) + plot_annotation(tag_levels = list(c('a', '', 'b', ''))) &
-#   theme(plot.tag = element_text(size = 14, face = 'bold'))
-# dev.off()
-
-jpeg('results/BD_GWAS/mediation_v4.jpg', width=7.9, height=10.5, units='in', res=1000)
+jpeg('path.jpg', width=7.9, height=10.5, units='in', res=1000)
 (p.med.pval + p.med.pval.legend + plot_layout(widths = c(1, .3))) /
   (p.kanta.forest + p.kanta.forest.legend + plot_layout(widths = c(1, .3))) +
   p.mvmr.legend +
@@ -889,12 +803,3 @@ jpeg('results/BD_GWAS/mediation_v4.jpg', width=7.9, height=10.5, units='in', res
   plot_annotation(tag_levels = list(c('a', '', 'b', '', 'c', ''))) &
   theme(plot.tag = element_text(size = 14, face = 'bold'))
 dev.off()
-
-# jpeg('results/BD_GWAS/mediation.jpg', width=12, height=5.9, units='in', res=600)
-# p.med.pval + (p.kanta.forest.legend / p.kanta.forest + plot_layout(heights = c(.01, 1))) + 
-#   plot_layout(widths = c(1, 0.38)) + plot_annotation(tag_levels = list(c('a', 'b'))) &
-#   theme(plot.tag = element_text(size = 14, face = 'bold'))
-# dev.off()
-
-
-
