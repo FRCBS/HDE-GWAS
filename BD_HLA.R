@@ -2,9 +2,6 @@
 library(tidyverse)
 library(data.table)
 library(patchwork)
-#install.packages("patchwork")
-#install.packages("/finngen/green/patchwork_1.2.0.tar.gz", repos =NULL, type = "source")
-
 
 ## -----------------------------------------------
 ## helper functions
