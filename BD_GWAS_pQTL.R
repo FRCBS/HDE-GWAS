@@ -24,7 +24,7 @@ library(data.table)
 #select(rsid)
 
 # chr6 for pQTL analysis
-#summary_chr6_additive_T1D <- read_tsv("~/proj/GWAS_blooddonor_vs_FinnGen/results/GWAS/SummaryStatistics/R12/regenie_chr6_T1D.tsv")
+#summary_chr6_additive_T1D <- read_tsv("~/path/regenie_chr6_T1D.tsv")
 
 # take the lead SNP from each GWAS peak (summary_chr6_additive_T1D)
 # function for finding lead snps
