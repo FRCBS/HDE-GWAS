@@ -43,8 +43,8 @@ hlaCorCol <- function(x, hla) {
 
 # convert to plink dosage format
 #system(paste0("plink2 --bgen ", hla.bgen, " ref-last --sample ", hla.sample, 
-#             " --sort-vars --make-pgen --out data/genotypes/R12_HLA"))
-#system(paste0("plink2 --pfile data/genotypes/HLA --recode A --out data/genotypes/HLA"))
+#             " --sort-vars --make-pgen --out path/HLA"))
+#system(paste0("plink2 --pfile path/HLA --recode A --out path/HLA"))
 
 # HLA dosages
 hla <- fread('~/path/HLA.raw', data.table=F)[, -c(3:6)]
