@@ -130,7 +130,7 @@ kanta.tacoma <- fread2('path.tsv') %>%
                   b_hb_GeomMean, b_hkr_GeomMean, b_eryt_GeomMean,
                   s_ferrit_GeomMean, e_retik_GeomMean, e_rdw_GeomMean,
                   ab_hb_met_GeomMean))
-kanta.tacoma %>% fwrite('data/BD_GWAS/Kanta_Tacoma.tsv.gz', sep = '\t', quote = F, na = 'NA')
+kanta.tacoma %>% fwrite('path/Kanta_Tacoma.tsv.gz', sep = '\t', quote = F, na = 'NA')
 
 # distribution shapee_mch_GeomMean
 kanta %>% dplyr::select(contains('GeomMean')) %>% apply(., 2, hist)
@@ -144,7 +144,7 @@ fwrite(kanta, 'path.tsv', sep = '\t', na = 'NA', quote = F)
 # snps <- fread('/path.tsv', data.table=F)
 system(paste0("plink2 --bfile /path_to_plink_SNP ",
               "--extract /path_to_SNP.tsv ",
-              "--make-bed --out data/BD_GWAS/lead_SNPs"))
+              "--make-bed --out path/lead_SNPs"))
 
 # plink assoc
 system(paste0("plink2 --bfile path ", 
@@ -586,7 +586,7 @@ res %>% filter(FDR_BY < 0.05, FDR_BY_Sobel <0.05, Molecule %in% names(res.tbl)[r
 # get value names to add unit to the mediation file
 med.units <- data.frame(Variable = res$Variable[grepl( 'GeomMean' ,res$Variable)] %>% unique())
 med.units$kantaname <- gsub('_GeomMean' ,'', med.units$Variable) %>% gsub('_', '-', .)
-# fwrite(med.units, 'data/phenotypes/kanta_units.tsv', sep = '\t')
+# fwrite(med.units, 'path/kanta_units.tsv', sep = '\t')
 # units filled in manually
 med.units <- fread('path/kanta_units.tsv', fill = T, data.table = F, header = T)[, 1:3]
 
